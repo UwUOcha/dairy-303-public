@@ -17,10 +17,13 @@ import (
 )
 
 // WithAdmin protects every admin document, asset and API call at the site boundary.
-func WithAdmin(site, panel http.Handler, socket string, cfg config.Admin, log *slog.Logger) http.Handler {
-	return adminGate(site, panel, api.NewClient(socket), cfg, log)
+func WithAdmin(ctx context.Context, site, panel http.Handler, socket string, cfg config.Admin, log *slog.Logger) http.Handler {
+	proxies := newTrustedProxies(cfg.TrustedProxies, cfg.TrustedProxyHosts, log)
+	proxies.refresh(true)
+	go proxies.run(ctx)
+	return adminGate(site, panel, api.NewClient(socket), cfg, proxies, log)
 }
-func adminGate(site, panel http.Handler, client authClient, cfg config.Admin, log *slog.Logger) http.Handler {
+func adminGate(site, panel http.Handler, client authClient, cfg config.Admin, proxies *trustedProxies, log *slog.Logger) http.Handler {
 	allow := admin.NewAllow(cfg.AllowIPs, log)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/admin" && !strings.HasPrefix(r.URL.Path, "/admin/") {
@@ -36,7 +39,7 @@ func adminGate(site, panel http.Handler, client authClient, cfg config.Admin, lo
 			writeError(w, 405, "Метод не поддерживается")
 			return
 		}
-		ip, ok := adminClientIP(r, cfg.TrustedProxies)
+		ip, ok := adminClientIP(r, proxies)
 		if !ok || !allow.Permits(ip) {
 			writeError(w, 403, "Доступ к админке с этого адреса запрещён.")
 			return
@@ -78,7 +81,7 @@ func adminGate(site, panel http.Handler, client authClient, cfg config.Admin, lo
 
 // Only explicitly configured proxy peers may supply a single, overwritten XFF.
 // Never fall back to the proxy's own allowlisted address on malformed forwarding.
-func adminClientIP(r *http.Request, trusted []netip.Prefix) (netip.Addr, bool) {
+func adminClientIP(r *http.Request, trusted *trustedProxies) (netip.Addr, bool) {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
@@ -88,16 +91,13 @@ func adminClientIP(r *http.Request, trusted []netip.Prefix) (netip.Addr, bool) {
 		return netip.Addr{}, false
 	}
 	peer = peer.Unmap()
-	for _, p := range trusted {
-		if !p.Contains(peer) {
-			continue
-		}
-		values := r.Header.Values("X-Forwarded-For")
-		if len(values) != 1 {
-			return netip.Addr{}, false
-		}
-		addr, e := netip.ParseAddr(strings.TrimSpace(values[0]))
-		return addr.Unmap(), e == nil
+	if !trusted.contains(peer) {
+		return peer, true
 	}
-	return peer, true
+	values := r.Header.Values("X-Forwarded-For")
+	if len(values) != 1 {
+		return netip.Addr{}, false
+	}
+	addr, e := netip.ParseAddr(strings.TrimSpace(values[0]))
+	return addr.Unmap(), e == nil
 }

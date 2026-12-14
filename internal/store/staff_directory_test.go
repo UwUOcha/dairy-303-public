@@ -129,7 +129,7 @@ func TestStaffMigrationRepairsUnchangedMonth(t *testing.T) {
 	}
 	if err := db.tx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, legacyStaffSchema+`INSERT INTO staff(id,name,apeks_id) VALUES(77,'Смирнов В.В.',709);
-  UPDATE lesson_staff SET staff_id=77; ALTER TABLE users DROP COLUMN tz_name; PRAGMA user_version=10;`)
+  UPDATE lesson_staff SET staff_id=77; ALTER TABLE users DROP COLUMN tz_name; ALTER TABLE users DROP COLUMN teacher_id; PRAGMA user_version=10;`)
 		return err
 	}); err != nil {
 		t.Fatal(err)

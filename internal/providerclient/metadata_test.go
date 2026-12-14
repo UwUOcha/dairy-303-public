@@ -3,6 +3,7 @@ package providerclient
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -11,9 +12,28 @@ import (
 	"testing"
 	"time"
 
+	"github.com/UwUOcha/dairy-303-public/internal/importdata"
 	"github.com/UwUOcha/dairy-303-public/internal/store"
 	"github.com/UwUOcha/dairy-303-public/pkg/provider"
 )
+
+func TestUnavailableSourceErrors(t *testing.T) {
+	for _, tt := range []struct {
+		err  error
+		want bool
+	}{
+		{context.DeadlineExceeded, true},
+		{&provider.Error{Code: "upstream_error"}, true},
+		{&provider.Error{Code: "unavailable"}, true},
+		{&provider.Error{Code: "not_found"}, false},
+		{&provider.Error{Code: "upstream_auth"}, false},
+		{context.Canceled, false},
+	} {
+		if errors.Is(sourceError(tt.err), importdata.ErrUnavailable) != tt.want {
+			t.Errorf("неверная классификация: %v", tt.err)
+		}
+	}
+}
 
 func TestMetadataCacheCapabilityRefreshAndFailure(t *testing.T) {
 	var calls, teachers atomic.Int64

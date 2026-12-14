@@ -1,6 +1,6 @@
 [Unit]
 Description=демон расписания (raspd)
-Documentation=https://github.com/UwUOcha/dairy-303
+Documentation=https://github.com/UwUOcha/dairy-303-public
 After=network-online.target
 Wants=network-online.target
 

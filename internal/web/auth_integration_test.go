@@ -110,11 +110,38 @@ func TestBetaBrowserBotSocketRoundTrip(t *testing.T) {
 		if me.Code != 200 || profile.GroupID != 545 || profile.SubgroupID != 707 {
 			t.Fatal(me.Body.String())
 		}
+		// Заметки идут тем же путём: браузер → webd → сокет → база, и каждый
+		// аккаунт видит только свою, хотя пара у обоих одна и та же.
+		notes := func(path, body string) store.NotesResponse {
+			t.Helper()
+			r := httptest.NewRequest("POST", "https://beta.test/notes/"+path, strings.NewReader(body))
+			r.Header.Set("Origin", "https://beta.test")
+			r.AddCookie(session)
+			w := httptest.NewRecorder()
+			gate.ServeHTTP(w, r)
+			var out store.NotesResponse
+			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &out) != nil {
+				t.Fatal(path, w.Code, w.Body.String())
+			}
+			return out
+		}
+		notes("save", `{"date":"2026-09-07","lesson_id":41,"minute_from":510,"discipline":"Анатомия","text":"заметка `+identity.p+`"}`)
+		if got := notes("list", `{"from":"2026-09-07","to":"2026-09-13"}`); len(got.Notes) != 1 || got.Notes[0].Text != "заметка "+identity.p {
+			t.Fatalf("%+v", got)
+		}
 		if got := request("logout", `{}`, session); got.Code != 200 {
 			t.Fatal(got.Body.String())
 		}
 		if got := request("me", `{}`, session); got.Code != 401 {
 			t.Fatal("logged-out session accepted")
+		}
+		r := httptest.NewRequest("POST", "https://beta.test/notes/list", strings.NewReader(`{"from":"2026-09-07","to":"2026-09-13"}`))
+		r.Header.Set("Origin", "https://beta.test")
+		r.AddCookie(session)
+		w := httptest.NewRecorder()
+		gate.ServeHTTP(w, r)
+		if w.Code != 401 {
+			t.Fatal("заметки доступны после выхода", w.Code)
 		}
 	}
 }

@@ -26,12 +26,12 @@ func TestPlaceKeepsButtons(t *testing.T) {
 	}{
 		{
 			name:       "навигация по дню — пять кнопок, помещается",
-			kb:         botcore.DayKeyboard(api.DayResponse{}, 0),
+			kb:         botcore.DayKeyboard(api.DayResponse{}, botcore.View{}),
 			wantInline: true,
 		},
 		{
 			name:       "навигация по неделе",
-			kb:         botcore.WeekKeyboard(api.WeekResponse{}, 0),
+			kb:         botcore.WeekKeyboard(api.WeekResponse{}, botcore.View{}),
 			wantInline: true,
 		},
 		{
@@ -39,7 +39,7 @@ func TestPlaceKeepsButtons(t *testing.T) {
 			// Три ряда и семь кнопок — инлайн-лимит ВКонтакте это держит, и
 			// ронять просмотр чужой группы на нижнюю панель не придётся.
 			name:       "навигация по дню в чужой группе",
-			kb:         botcore.DayKeyboard(api.DayResponse{}, 232),
+			kb:         botcore.DayKeyboard(api.DayResponse{}, botcore.GroupView(232)),
 			wantInline: true,
 		},
 		{
@@ -249,7 +249,7 @@ func TestPayloadRoundTrip(t *testing.T) {
 		Day:     schedule.Day{Date: "2025-09-19"},
 		Prev:    "2025-09-18",
 		Next:    "2025-09-20",
-	}, 0)), true)
+	}, botcore.View{})), true)
 
 	raw := kb.Buttons[0][0].Action.Payload
 	if !json.Valid([]byte(raw)) || raw[0] != '{' {
@@ -467,7 +467,7 @@ func TestPanelHint(t *testing.T) {
 		},
 		{
 			name:  "кнопки в самом сообщении — искать нечего",
-			kb:    botcore.DayKeyboard(api.DayResponse{}, 0),
+			kb:    botcore.DayKeyboard(api.DayResponse{}, botcore.View{}),
 			panel: panelNone,
 			want:  false,
 		},

@@ -42,7 +42,7 @@ func TestAdminRequiresVerifiedIdentityAndAllowedAddressForEveryRoute(t *testing.
 		w.Header().Set("Cache-Control", "public,max-age=3600")
 		w.Write([]byte("private metrics"))
 	})
-	h := adminGate(http.NotFoundHandler(), panel, identity, config.Admin{AllowIPs: ips, TrustedProxies: proxies}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	h := adminGate(http.NotFoundHandler(), panel, identity, config.Admin{AllowIPs: ips}, newTrustedProxies(proxies, nil, slog.Default()), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	cases := []struct {
 		name, peer, xff, platform, id string
 		session                       bool

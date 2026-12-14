@@ -2,7 +2,8 @@
 // dependencies below are longstanding exports, so an older PWA cache can load
 // this new module safely while the service worker updates its app shell.
 import { dayRows, actual, intervals, lessonKind, clock, dateLabel, placeLabel, readPreferences as basePreferences } from "./model.mjs";
-import { snapshot, diffLessons } from "./changes.mjs";
+import { snapshot } from "./changes.mjs";
+import { revisionChanges } from "./revisions.mjs";
 
 // Preserve existing initials; only abbreviate full given names.
 export function shortName(value) {
@@ -47,9 +48,9 @@ export function groupedNearby(matches) {
 }
 // Describe consequences from the same normalized versions used for the cards.
 export function revisionSummary(revision) {
-  const normalize = rows => snapshot({ days: [{ items: rows || [] }] }).map(({ topic, ...l }) => l);
+  const normalize = rows => snapshot({ days: [{ items: rows || [] }] });
   const before = normalize(revision.before), after = normalize(revision.after);
-  return diffLessons(before, after).map(c => {
+  return revisionChanges(revision).map(c => {
     const l = c.after || c.before;
     const when = `${dateLabel(l.date, { weekday: "short", day: "numeric", month: "short" })} · ${clock(l.minute_from)}`;
     const name = `${when} · ${l.discipline}`;
@@ -70,7 +71,7 @@ export function revisionSummary(revision) {
       updates.push(c.after.flags & 2 ? "добавлена самоподготовка" : "снята отметка самоподготовки");
     if (c.fields.includes("staff")) updates.push(`преподаватель: ${c.before.staff.join(", ") || "не указан"} → ${c.after.staff.join(", ") || "не указан"}`);
     if (c.fields.includes("comments")) updates.push("изменилось примечание");
-    if (c.fields.includes("subgroup_id") || c.fields.includes("audience_label")) updates.push("изменился состав группы");
+    if (["subgroup_id", "audience_label", "audience"].some(f => c.fields.includes(f))) updates.push("изменился состав группы");
     if (c.fields.includes("discipline")) updates.push(`предмет: ${c.before.discipline} → ${c.after.discipline}`);
     if (c.fields.includes("class_type")) updates.push(`вид занятия: ${c.before.class_type} → ${c.after.class_type}`);
     return `${name}: ${updates.join("; ") || "изменились сведения о занятии"}.`;

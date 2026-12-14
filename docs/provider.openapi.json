@@ -133,6 +133,9 @@
           "staff_directory": {
             "type": "boolean"
           },
+          "teacher_schedule": {
+            "type": "boolean"
+          },
           "timezone": {
             "type": "string"
           },
@@ -366,6 +369,62 @@
         },
         "required": [
           "name"
+        ],
+        "type": "object"
+      },
+      "TeacherSnapshot": {
+        "properties": {
+          "complete": {
+            "type": "boolean"
+          },
+          "fetched_at": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "group_names": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "lessons": {
+            "items": {
+              "$ref": "#/components/schemas/Lesson"
+            },
+            "type": "array"
+          },
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/TimeSlot"
+            },
+            "type": "array"
+          },
+          "status": {
+            "type": "string"
+          },
+          "subgroup_names": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "teacher_id": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "teacher_id",
+          "from",
+          "to",
+          "complete",
+          "status",
+          "fetched_at",
+          "lessons"
         ],
         "type": "object"
       },
@@ -650,6 +709,132 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Snapshot"
+                }
+              }
+            },
+            "description": "Successful response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Successful response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Successful response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Successful response"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Successful response"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Successful response"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Successful response"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Successful response"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Successful response"
+          }
+        }
+      }
+    },
+    "/v1/teacher-schedule": {
+      "get": {
+        "description": "Optional, announced by info.teacher_schedule. One teacher account, same lesson identities as group snapshots. Complete inclusive range, at most 31 dates. Core v1 requests calendar months. Never represent failed or unpublished data as a published empty snapshot.",
+        "operationId": "getTeacherSchedule",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "teacher",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeacherSnapshot"
                 }
               }
             },

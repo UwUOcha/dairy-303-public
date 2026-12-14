@@ -140,7 +140,7 @@ func (s *Server) Diagnostics(ring *logbuf.Ring, startedAt time.Time, monthsAhead
 
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	now := time.Now().In(s.loc)
+	now := s.clock.Now()
 	s.diag.mu.RLock()
 	monthsAhead := s.diag.monthsAhead
 	s.diag.mu.RUnlock()
@@ -159,7 +159,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		Now: now.Unix(),
 		// Смещение берём у самой зоны: она собрана из конфигурации в raspd, и
 		// повторять её разбор в панели незачем.
-		TZOffset: offsetMinutes(now, s.loc),
+		TZOffset: offsetMinutes(now, s.clock.Location()),
 		Stats:    st,
 		Rasp:     SampleRuntime(startedAt),
 		Bot:      bot,

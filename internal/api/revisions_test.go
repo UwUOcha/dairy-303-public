@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/UwUOcha/dairy-303-public/internal/importdata"
+	"github.com/UwUOcha/dairy-303-public/internal/schedule"
 	"github.com/UwUOcha/dairy-303-public/internal/store"
 )
 
@@ -34,13 +35,21 @@ func TestHistoryListsImmutableVersionsAndFiltersSubgroup(t *testing.T) {
 		t.Fatalf("%d %+v", code, list)
 	}
 	id := list.Revisions[0].ID
-	var rev store.ScheduleRevision
+	type revision struct {
+		store.ScheduleRevision
+		Changes []schedule.Change `json:"changes"`
+	}
+	var rev revision
 	query := fmt.Sprintf("group=39&monday=2026-09-07&id=%d", id)
 	if code := get(t, srv, "/changes/history", query, &rev); code != 200 || len(rev.Before) != 1 || len(rev.After) != 0 {
 		t.Fatalf("%d %+v", code, rev)
 	}
-	rev = store.ScheduleRevision{}
-	if code := get(t, srv, "/changes/history", query+"&subgroup=1", &rev); code != 200 || len(rev.Before) != 0 {
+	// Правки версии считает ядро: сайт их только показывает.
+	if len(rev.Changes) != 1 || rev.Changes[0].Kind != schedule.ChangeRemoved || rev.Changes[0].Before.ID != 99 {
+		t.Fatalf("правки версии: %+v", rev.Changes)
+	}
+	rev = revision{}
+	if code := get(t, srv, "/changes/history", query+"&subgroup=1", &rev); code != 200 || len(rev.Before) != 0 || rev.Changes == nil || len(rev.Changes) != 0 {
 		t.Fatalf("subgroup leaked: %d %+v", code, rev)
 	}
 	for _, q := range []string{"group=39&monday=bad", "group=39&monday=2026-09-08", "group=39&monday=2026-09-07&id=-1"} {

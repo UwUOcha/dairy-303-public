@@ -166,7 +166,7 @@ func FormatDay(r api.DayResponse) string {
 	switch {
 	case len(r.Day.Items) > 0:
 		b.WriteString("\n")
-		writeItems(&b, r.Day.Items, viewerSubgroup(r.Context))
+		writeItems(&b, r.Day.Items, r.Context)
 	case r.Missing:
 		b.WriteString("\nРасписание на этот день пока не удалось загрузить. Проверь позже.")
 	case !r.Day.Workday:
@@ -181,7 +181,8 @@ func FormatDay(r api.DayResponse) string {
 
 // writeItems печатает пары дня в вёрстке, к которой привыкли пользователи
 // прошлой версии: шапка с номером пары и цитата с подробностями.
-func writeItems(b *strings.Builder, items []schedule.Item, subgroup int64) {
+func writeItems(b *strings.Builder, items []schedule.Item, c api.Context) {
+	subgroup := viewerSubgroup(c)
 	for i, it := range items {
 		if i > 0 {
 			b.WriteString("\n")
@@ -216,11 +217,17 @@ func writeItems(b *strings.Builder, items []schedule.Item, subgroup int64) {
 		if it.Classroom != "" {
 			details = append(details, "<u>"+esc(it.Classroom)+"</u>")
 		}
-		if len(it.Staff) > 0 {
-			details = append(details, esc(strings.Join(it.Staff, ", ")))
+		// Преподавателю его же фамилия в каждой паре ни к чему — ему нужно,
+		// к какой группе идти.
+		who, unknown := strings.Join(it.Staff, ", "), "<i>аудитория и преподаватель не указаны</i>"
+		if c.Teacher != nil {
+			who, unknown = lessonGroups(it.Lesson), "<i>аудитория и группа не указаны</i>"
+		}
+		if who != "" {
+			details = append(details, esc(who))
 		}
 		if len(details) == 0 {
-			details = append(details, "<i>аудитория и преподаватель не указаны</i>")
+			details = append(details, unknown)
 		}
 		b.WriteString(strings.Join(details, " · "))
 
@@ -294,6 +301,9 @@ func FormatWeek(r api.WeekResponse) string {
 			if it.Classroom != "" {
 				fmt.Fprintf(&b, " · %s", esc(it.Classroom))
 			}
+			if g := lessonGroups(it.Lesson); r.Teacher != nil && g != "" {
+				fmt.Fprintf(&b, " · %s", esc(g))
+			}
 			if m := marks(it.Lesson); m != "" {
 				fmt.Fprintf(&b, " · %s", m)
 			}
@@ -331,6 +341,9 @@ func FormatNow(r api.NowResponse) string {
 		if it.Classroom != "" {
 			fmt.Fprintf(&b, "\n<u>%s</u>", esc(it.Classroom))
 		}
+		if g := lessonGroups(it.Lesson); r.Teacher != nil && g != "" {
+			fmt.Fprintf(&b, " · %s", esc(g))
+		}
 		if m := marks(it.Lesson); m != "" {
 			b.WriteString("\n" + m)
 		}
@@ -359,8 +372,12 @@ func FormatNow(r api.NowResponse) string {
 		if it.Classroom != "" {
 			fmt.Fprintf(&b, "\n<u>%s</u>", esc(it.Classroom))
 		}
-		if len(it.Staff) > 0 {
-			fmt.Fprintf(&b, " · %s", esc(strings.Join(it.Staff, ", ")))
+		who := strings.Join(it.Staff, ", ")
+		if r.Teacher != nil {
+			who = lessonGroups(it.Lesson)
+		}
+		if who != "" {
+			fmt.Fprintf(&b, " · %s", esc(who))
 		}
 		if m := marks(it.Lesson); m != "" {
 			b.WriteString("\n" + m)
@@ -392,12 +409,16 @@ func writeFreshness(b *strings.Builder, f api.Freshness) {
 		esc(f.FetchedAt.In(profile.Current().Location()).Format("02.01 15:04")))
 }
 
-// groupLine — подпись «за кого» показано расписание.
+// groupLine — подпись «за кого» показано расписание: группа или
+// преподаватель.
 //
 // Название подгруппы обычно содержит название группы целиком («ГР-12/2»), и
 // печатать оба — шум. Но вуз называет подгруппы и просто «1»: тогда в шапке не
 // осталось бы ни следа от того, чьё это расписание.
 func groupLine(c api.Context) string {
+	if c.Teacher != nil {
+		return c.Teacher.Label()
+	}
 	if c.Subgroup == nil {
 		return c.Group.Name
 	}
@@ -405,6 +426,27 @@ func groupLine(c api.Context) string {
 		return c.Subgroup.Name
 	}
 	return c.Group.Name + " · " + c.Subgroup.Name
+}
+
+// lessonGroupsShown — сколько групп пары перечислять. Сборный поток бывает и
+// на десяток групп, а строка недели должна помещаться в экран.
+const lessonGroupsShown = 4
+
+// lessonGroups перечисляет группы пары для расписания преподавателя:
+// «ГР-22, ГР-23 и ещё 3».
+func lessonGroups(l schedule.Lesson) string {
+	names := make([]string, 0, min(len(l.Groups), lessonGroupsShown))
+	for i, g := range l.Groups {
+		if i == lessonGroupsShown {
+			break
+		}
+		names = append(names, g.Name)
+	}
+	out := strings.Join(names, ", ")
+	if hidden := len(l.Groups) - len(names); hidden > 0 {
+		out += fmt.Sprintf(" и ещё %d", hidden)
+	}
+	return out
 }
 
 // dayTitle — заголовок дня внутри недели: «Вторник, 16 · завтра».

@@ -13,9 +13,12 @@ import (
 const PathChangeSummary = "/changes/summary"
 
 type ChangeSummaryRequest struct {
-	GroupID    int64              `json:"group_id"`
-	SubgroupID int64              `json:"subgroup_id"`
-	Before     []store.ChangedDay `json:"before"`
+	GroupID    int64 `json:"group_id"`
+	SubgroupID int64 `json:"subgroup_id"`
+	// TeacherID вытесняет группу: «после» тогда — пары преподавателя по всем
+	// группам, как и «до» из store.TeacherChangePayload.
+	TeacherID int64              `json:"teacher_id,omitempty"`
+	Before    []store.ChangedDay `json:"before"`
 }
 
 type ChangeSummaryResponse struct {
@@ -38,7 +41,11 @@ func (s *Server) handleChangeSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	cx, err := s.resolveContext(ctx, req.GroupID, req.SubgroupID)
+	sc := Scope{Group: req.GroupID, Subgroup: req.SubgroupID, Teacher: req.TeacherID}
+	if sc.Teacher > 0 {
+		sc.Group, sc.Subgroup = 0, 0
+	}
+	cx, err := s.scopeContext(ctx, sc)
 	if err != nil {
 		s.fail(w, 400, err)
 		return
@@ -58,15 +65,29 @@ func (s *Server) handleChangeSummary(w http.ResponseWriter, r *http.Request) {
 		if d.Date < cx.Today {
 			continue
 		}
-		after, err := s.db.Lessons(ctx, req.GroupID, d.Date, d.Date)
+		var after []schedule.Lesson
+		var freshness Freshness
+		if sc.Teacher > 0 {
+			after, err = s.db.TeacherLessons(ctx, sc.Teacher, d.Date, d.Date)
+			freshness = s.scopeFreshness(ctx, sc, d.Date, d.Date)
+			// Бот откладывает новость с неполными данными. У преподавателя
+			// неполнота считается по всему каталогу, и одна не скачанная ни
+			// разу группа держала бы его новости до тех пор, пока они не
+			// протухнут. Сама правка пришла из только что записанного месяца,
+			// а «до» и «после» сравниваются по известным парам.
+			freshness.Missing = false
+		} else {
+			after, err = s.db.Lessons(ctx, req.GroupID, d.Date, d.Date)
+			freshness = s.freshness(ctx, req.GroupID, d.Date, d.Date)
+		}
 		if err != nil {
 			s.fail(w, 500, err)
 			return
 		}
 		out.Days = append(out.Days, ChangeDayResponse{Context: cx, Date: d.Date, Known: true,
-			Before:    schedule.BuildDay(d.Date, d.Before, grid, req.SubgroupID),
-			After:     schedule.BuildDay(d.Date, after, grid, req.SubgroupID),
-			Freshness: s.freshness(ctx, req.GroupID, d.Date, d.Date),
+			Before:    schedule.BuildDay(d.Date, d.Before, grid, sc.Subgroup),
+			After:     schedule.BuildDay(d.Date, after, grid, sc.Subgroup),
+			Freshness: freshness,
 		})
 	}
 	writeJSON(w, 200, out)

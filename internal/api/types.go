@@ -37,6 +37,8 @@ const (
 	PathOutboxDone  = "/outbox/done"
 	PathOutboxFail  = "/outbox/fail"
 	PathOutboxPut   = "/outbox/put"
+	// PathAnnounce — разовое объявление всем, кто пользуется ботом.
+	PathAnnounce    = "/outbox/announce"
 	PathFeedbackAdd = "/feedback/add"
 	PathFeedbackGet = "/feedback/get"
 	PathFeedbackAns = "/feedback/answered"
@@ -51,6 +53,9 @@ const (
 const (
 	DateToday = "today"
 	DateNext  = "next"
+	// DateHome — день кнопки «Сегодня»: сегодняшний, а в выходной без пар —
+	// ближайший учебный (см. schedule.HomeDay).
+	DateHome = "home"
 )
 
 // Error — тело ответа при ошибке.
@@ -76,6 +81,8 @@ type Freshness struct {
 type Context struct {
 	Group    store.Group     `json:"group"`
 	Subgroup *store.Subgroup `json:"subgroup,omitempty"`
+	// Teacher — преподаватель, чьё расписание показано; тогда Group пуста.
+	Teacher *store.Teacher `json:"teacher,omitempty"`
 	// Today — сегодняшняя дата в часовом поясе вуза, ISO.
 	Today string `json:"today"`
 }
@@ -90,6 +97,9 @@ type DayResponse struct {
 	Day  schedule.Day `json:"day"`
 	Prev string       `json:"prev"`
 	Next string       `json:"next"`
+	// Home — какой день сейчас открывает кнопка «Сегодня». В учебный день это
+	// Today, в воскресенье — понедельник.
+	Home string `json:"home,omitempty"`
 	// Grid — сетка звонков вуза. Нужна тем, кто рисует день целиком: без неё
 	// нельзя отличить «первая пара в 10:25» от «к 8:30 всё-таки идти».
 	Grid schedule.Grid `json:"grid,omitzero"`
@@ -104,6 +114,10 @@ type WeekResponse struct {
 	PrevMonday string `json:"prev_monday"`
 	NextMonday string `json:"next_monday"`
 	ThisMonday string `json:"this_monday"`
+	// HomeMonday — понедельник недели, которую открывает кнопка «Неделя»:
+	// неделя дня кнопки «Сегодня» (см. DayResponse.Home). В воскресенье —
+	// следующая за ThisMonday.
+	HomeMonday string `json:"home_monday,omitempty"`
 	// Grid — сетка звонков вуза, см. DayResponse.Grid.
 	Grid schedule.Grid `json:"grid,omitzero"`
 	Freshness
@@ -153,6 +167,11 @@ type GroupsResponse struct {
 	Subgroup *store.Subgroup `json:"subgroup,omitempty"`
 }
 
+// TeachersResponse — преподаватели, найденные по имени.
+type TeachersResponse struct {
+	Teachers []store.Teacher `json:"teachers"`
+}
+
 // DepartmentsResponse — подразделения вуза для обзора дерева.
 type DepartmentsResponse struct {
 	Departments []store.Department `json:"departments"`
@@ -183,6 +202,8 @@ type UserResponse struct {
 	// группа пользователя. Больше одной — значит, есть между чем выбирать, и
 	// в настройках появляется строка переключения копии.
 	GroupTwins int `json:"group_twins,omitempty"`
+	// Teacher — преподаватель, к которому человек привязан вместо группы.
+	Teacher *store.Teacher `json:"teacher,omitempty"`
 	// Known — пользователь уже есть в базе.
 	Known bool `json:"known"`
 }
@@ -224,6 +245,20 @@ type OutboxPutRequest struct {
 	Kind     string `json:"kind"`
 	DedupKey string `json:"dedup_key,omitempty"`
 	Payload  string `json:"payload,omitempty"`
+}
+
+// AnnounceRequest — разовое объявление. Key делает его разовым навсегда:
+// повторный запрос с тем же ключом ничего не рассылает.
+type AnnounceRequest struct {
+	Key  string `json:"key"`
+	Text string `json:"text"`
+}
+
+// AnnounceResponse — сколько адресатов получили объявление в очередь;
+// Already — с этим ключом уже рассылали, и в очередь ничего не встало.
+type AnnounceResponse struct {
+	Queued  int  `json:"queued"`
+	Already bool `json:"already,omitempty"`
 }
 
 // CountResponse — одно число в ответ.

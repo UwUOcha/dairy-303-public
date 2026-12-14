@@ -14,6 +14,16 @@ import (
 const PathTeachers = "/teachers/search"
 const PathTeacherWeek = "/teachers/week"
 
+// PathTeacherFind — поиск преподавателя по имени для бота: без предметов и
+// только среди тех, у кого есть занятия (см. store.FindTeachers).
+const PathTeacherFind = "/teachers/find"
+
+// teacherFindAhead — насколько вперёд от сегодня искать занятия, кроме
+// текущего полугодия. На стыке семестров у преподавателя, который начинает
+// вести только с осени, в уходящем полугодии пар нет, а в базе сентябрь уже
+// лежит — и найти его надо.
+const teacherFindAhead = 62
+
 type TeacherWeekResponse struct {
 	Teacher store.Teacher  `json:"teacher"`
 	Week    schedule.Week  `json:"week"`
@@ -45,7 +55,7 @@ type TeacherSubject struct {
 func teacherSubjects(ls []schedule.Lesson) []TeacherSubject {
 	byName := map[string]*TeacherSubject{}
 	for _, l := range ls {
-		if l.Flags.Has(schedule.FlagEmpty|schedule.FlagNonStudy) || l.Discipline == "" {
+		if !l.Real() || l.Discipline == "" {
 			continue
 		}
 		t := byName[l.Discipline]
@@ -173,4 +183,31 @@ func (s *Server) handleTeacherWeek(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, TeacherWeekResponse{Teacher: t, Week: schedule.BuildWeek(from, ls, grid, 0), Today: s.today(),
 		Profile: profile, Grid: grid, Loaded: loaded, Expected: expected, Freshness: Freshness{FetchedAt: oldest,
 			Missing: expected == 0 || loaded < expected, Stale: oldest.IsZero() || time.Since(oldest) > s.staleAfter}})
+}
+
+func (s *Server) handleTeacherFind(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query().Get("q")
+	if len(query) > 200 {
+		writeJSON(w, 400, Error{Error: "Слишком длинный запрос"})
+		return
+	}
+	limit := int(intParam(r, "limit"))
+	if limit <= 0 || limit > 50 {
+		limit = 8
+	}
+	today := s.today()
+	start, _ := schedule.ParseDate(today)
+	from, to, _ := schedule.Semester(today)
+	if from == "" {
+		from = schedule.FormatDate(start.AddDate(0, 0, -183))
+	}
+	if ahead := schedule.FormatDate(start.AddDate(0, 0, teacherFindAhead)); to < ahead {
+		to = ahead
+	}
+	ts, err := s.db.FindTeachers(r.Context(), query, from, to, limit)
+	if err != nil {
+		s.fail(w, 500, err)
+		return
+	}
+	writeJSON(w, 200, TeachersResponse{Teachers: ts})
 }

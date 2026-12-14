@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -95,5 +96,76 @@ func TestDirectoryRejectsInvalidOrConflictingVacancies(t *testing.T) {
 	v := Directory{Complete: true, FetchedAt: time.Now().UTC().Format(time.RFC3339), Teachers: []Teacher{}, Vacancies: []string{"vacant"}}
 	if err := ValidateDirectory(v); err != nil {
 		t.Fatal(err)
+	}
+}
+
+type teacherService struct {
+	testService
+	snapshot TeacherSnapshot
+}
+
+func (s teacherService) TeacherSchedule(_ context.Context, teacher, from, to string) (TeacherSnapshot, error) {
+	v := s.snapshot
+	v.TeacherID, v.From, v.To = teacher, from, to
+	return v, nil
+}
+
+// The teacher schedule is optional: a service without it answers
+// not_supported, and the core keeps assembling teachers from group snapshots.
+func TestTeacherScheduleIsOptional(t *testing.T) {
+	plain := httptest.NewServer(Handler(testService{}, ""))
+	defer plain.Close()
+	c, _ := NewClient(plain.URL, "")
+	var pe *Error
+	if _, e := c.TeacherSchedule(context.Background(), "t1", "2026-09-01", "2026-09-30"); !errors.As(e, &pe) || pe.Code != "not_supported" {
+		t.Fatalf("service without capability: %v", e)
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	full := teacherService{snapshot: TeacherSnapshot{Complete: true, Status: "published", FetchedAt: now, Lessons: []Lesson{
+		{ID: "l1", Date: "2026-09-09", Start: "09:15", End: "10:45", Subject: "Анатомия", Audience: "flow", AnchorGroupID: "g1", Teachers: []Teacher{{ID: "t1", Name: "Лобода Н.Б."}}},
+		// A subgroup lesson carries a subgroup of some group, without a local catalog.
+		{ID: "l2", Date: "2026-09-10", Audience: "subgroup", SubgroupID: "g2:lab-1"},
+	}}}
+	server := httptest.NewServer(Handler(full, ""))
+	defer server.Close()
+	c, _ = NewClient(server.URL, "")
+	v, e := c.TeacherSchedule(context.Background(), "t1", "2026-09-01", "2026-09-30")
+	if e != nil || len(v.Lessons) != 2 || v.Lessons[0].AnchorGroupID != "g1" {
+		t.Fatalf("round trip: %+v %v", v, e)
+	}
+	for _, path := range []string{"/v1/teacher-schedule?teacher=t1&from=2026-09-01&to=2026-10-31", "/v1/teacher-schedule?from=2026-09-01&to=2026-09-30", "/v1/teacher-schedule?teacher=t1&group=g&from=2026-09-01&to=2026-09-30"} {
+		res, e := server.Client().Get(server.URL + path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		res.Body.Close()
+		if res.StatusCode != 400 {
+			t.Errorf("%s: %d", path, res.StatusCode)
+		}
+	}
+}
+
+func TestInvalidTeacherSnapshotIsRejected(t *testing.T) {
+	valid := TeacherSnapshot{TeacherID: "t1", From: "2026-09-01", To: "2026-09-30", Complete: true, Status: "published", FetchedAt: time.Now().UTC().Format(time.RFC3339), Lessons: []Lesson{{ID: "a", Date: "2026-09-09", Start: "09:15", End: "10:45"}}}
+	if e := ValidateTeacherSnapshot(valid, "t1", valid.From, valid.To); e != nil {
+		t.Fatal(e)
+	}
+	for _, change := range []func(*TeacherSnapshot){
+		func(s *TeacherSnapshot) { s.Complete = false },
+		func(s *TeacherSnapshot) { s.Status = "unpublished" },
+		func(s *TeacherSnapshot) { s.TeacherID = "other" },
+		func(s *TeacherSnapshot) { s.Lessons = nil },
+		func(s *TeacherSnapshot) { s.Lessons[0].Date = "2026-10-01" },
+		func(s *TeacherSnapshot) { s.Lessons[0].Audience = "subgroup" },
+		func(s *TeacherSnapshot) { s.Lessons = append(s.Lessons, s.Lessons[0]) },
+	} {
+		var v TeacherSnapshot
+		b, _ := json.Marshal(valid)
+		json.Unmarshal(b, &v)
+		change(&v)
+		if e := ValidateTeacherSnapshot(v, "t1", "2026-09-01", "2026-09-30"); e == nil {
+			t.Errorf("accepted invalid teacher snapshot: %+v", v)
+		}
 	}
 }

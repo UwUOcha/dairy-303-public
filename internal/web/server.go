@@ -6,6 +6,7 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -42,6 +43,7 @@ func newPublic(socket string, demo bool, log *slog.Logger, publicURL string) htt
 		return nil
 	})
 	allowed := map[string]bool{
+		"/source/status": true,
 		"/groups/search": true, "/groups/departments": true, "/groups/list": true,
 		"/groups/get": true, "/groups/subgroups": true, "/groups/twins": true,
 		"/schedule/week": true, "/schedule/day": true, "/schedule/exams": true, "/schedule/upcoming": true, "/teachers/search": true, "/teachers/week": true,
@@ -74,6 +76,9 @@ func newPublic(socket string, demo bool, log *slog.Logger, publicURL string) htt
 				return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "unix", socket)
 			}},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			if errors.Is(err, context.Canceled) {
+				return
+			}
 			log.Warn("сайт: API недоступен", "ошибка", err)
 			writeError(w, 503, "Не удалось загрузить расписание. Попробуйте ещё раз.")
 		},
@@ -87,6 +92,7 @@ func newPublic(socket string, demo bool, log *slog.Logger, publicURL string) htt
 	// per-IP map, no trust in arbitrary X-Forwarded-For headers.
 	slots := make(chan struct{}, 16)
 	shell := newPage(index, demo, newUpstream(socket, !demo, slots))
+	worker := serviceWorker(files, demo)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
@@ -184,6 +190,15 @@ func newPublic(socket string, demo bool, log *slog.Logger, publicURL string) htt
 		w.Header().Set("Cache-Control", "no-cache")
 		if r.URL.Path == "/sw.js" {
 			w.Header().Set("Service-Worker-Allowed", "/")
+			if notModified(w, r, etag(worker)) {
+				return
+			}
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+			w.Header().Set("Content-Length", strconv.Itoa(len(worker)))
+			if r.Method != http.MethodHead {
+				w.Write(worker)
+			}
+			return
 		}
 		if len(index) > 0 && (r.URL.Path == "/" || r.URL.Path == "/index.html") {
 			body := shell.render(r.Context(), r, origin(r, publicURL))

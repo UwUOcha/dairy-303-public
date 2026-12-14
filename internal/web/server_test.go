@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"log/slog"
@@ -272,5 +273,48 @@ func TestPageCarriesTheWeekItsVisitorIsAbout(t *testing.T) {
 	case q := <-asked:
 		t.Errorf("лишний запрос к API: %q", q)
 	default:
+	}
+}
+
+func TestProxyCancelDoesNotWarnAPIUnavailable(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "api.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	upstream := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	})}
+	go upstream.Serve(ln)
+	t.Cleanup(func() {
+		close(release)
+		upstream.Shutdown(context.Background())
+	})
+
+	var logs bytes.Buffer
+	h := newPublic(socket, false, slog.New(slog.NewTextHandler(&logs, nil)), "")
+	ctx, cancel := context.WithCancel(context.Background())
+	req := httptest.NewRequest("GET", "/api/groups/departments", nil).WithContext(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.ServeHTTP(httptest.NewRecorder(), req)
+	}()
+	select {
+	case <-started:
+	case <-done:
+		t.Fatal("запрос завершился, не дойдя до upstream")
+	}
+	cancel()
+	<-done
+
+	if strings.Contains(logs.String(), "API недоступен") {
+		t.Errorf("отмена браузером залогирована как недоступность API: %s", logs.String())
 	}
 }

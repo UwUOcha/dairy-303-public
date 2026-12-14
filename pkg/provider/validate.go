@@ -87,9 +87,65 @@ func ValidateSnapshot(v Snapshot, g, f, t string) error {
 		return e
 	}
 	ss := map[string]bool{}
+	for _, s := range v.Subgroups {
+		if !validID(s.ID) || s.Name == "" || ss[s.ID] {
+			return fmt.Errorf("invalid subgroup")
+		}
+		ss[s.ID] = true
+	}
+	// A combined event may carry an anchor subgroup from another group.
+	// It must be named in the global audience dictionary, never added to
+	// this group's selectable subgroup catalog.
+	known := func(l Lesson) bool {
+		return ss[l.SubgroupID] || (l.Audience == "combined" && validID(l.SubgroupID) && v.SubgroupNames[l.SubgroupID] != "")
+	}
+	if e := validateLessons(v.Slots, v.Lessons, f, t, known); e != nil {
+		return e
+	}
+	if e := validateNames(v.GroupNames, v.SubgroupNames); e != nil {
+		return e
+	}
+	for id := range v.Visibility {
+		if !validID(id) {
+			return fmt.Errorf("invalid visibility ID")
+		}
+	}
+	for _, d := range v.Workdays {
+		if d < 1 || d > 7 {
+			return fmt.Errorf("invalid workday")
+		}
+	}
+	return nil
+}
+
+// ValidateTeacherSnapshot applies the group snapshot rules to one teacher
+// account. There is no local subgroup catalog here: a teacher's subgroup
+// lesson belongs to some group, so any well-formed subgroup ID is accepted.
+func ValidateTeacherSnapshot(v TeacherSnapshot, teacher, f, t string) error {
+	if e := ValidateRange(f, t); e != nil {
+		return e
+	}
+	if v.TeacherID != teacher || v.From != f || v.To != t {
+		return fmt.Errorf("provider teacher snapshot scope mismatch")
+	}
+	if !v.Complete || v.Status != "published" || v.Lessons == nil {
+		return fmt.Errorf("teacher schedule is not authoritative (%s)", v.Status)
+	}
+	if e := stamp(v.FetchedAt); e != nil {
+		return e
+	}
+	if e := validateLessons(v.Slots, v.Lessons, f, t, func(l Lesson) bool { return validID(l.SubgroupID) }); e != nil {
+		return e
+	}
+	return validateNames(v.GroupNames, v.SubgroupNames)
+}
+
+// validateLessons checks the bell grid and lessons shared by both snapshot
+// kinds. knownSubgroup decides whether a lesson's subgroup_id may be used.
+func validateLessons(slotList []TimeSlot, lessons []Lesson, f, t string, knownSubgroup func(Lesson) bool) error {
 	ls := map[string]bool{}
 	slots := map[string]string{}
-	for _, slot := range v.Slots {
+	for _, slot := range slotList {
 		a, e := Minutes(slot.Start)
 		b, e2 := Minutes(slot.End)
 		if !validID(slot.ID) || slots[slot.ID] != "" || e != nil || e2 != nil || b <= a || slot.Number < 1 {
@@ -97,13 +153,7 @@ func ValidateSnapshot(v Snapshot, g, f, t string) error {
 		}
 		slots[slot.ID] = slot.Start + "/" + slot.End
 	}
-	for _, s := range v.Subgroups {
-		if !validID(s.ID) || s.Name == "" || ss[s.ID] {
-			return fmt.Errorf("invalid subgroup")
-		}
-		ss[s.ID] = true
-	}
-	for _, l := range v.Lessons {
+	for _, l := range lessons {
 		if !validID(l.ID) || ls[l.ID] || l.Date < f || l.Date > t {
 			return fmt.Errorf("invalid lesson identity or date")
 		}
@@ -137,10 +187,7 @@ func ValidateSnapshot(v Snapshot, g, f, t string) error {
 		if l.Audience == "subgroup" && l.SubgroupID == "" {
 			return fmt.Errorf("subgroup audience requires subgroup_id")
 		}
-		// A combined event may carry an anchor subgroup from another group.
-		// It must be named in the global audience dictionary, never added to
-		// this group's selectable subgroup catalog.
-		if l.SubgroupID != "" && !ss[l.SubgroupID] && !(l.Audience == "combined" && validID(l.SubgroupID) && v.SubgroupNames[l.SubgroupID] != "") {
+		if l.SubgroupID != "" && !knownSubgroup(l) {
 			return fmt.Errorf("unknown subgroup")
 		}
 		switch l.Audience {
@@ -154,21 +201,15 @@ func ValidateSnapshot(v Snapshot, g, f, t string) error {
 			}
 		}
 	}
-	for _, names := range []map[string]string{v.GroupNames, v.SubgroupNames} {
+	return nil
+}
+
+func validateNames(dictionaries ...map[string]string) error {
+	for _, names := range dictionaries {
 		for id, name := range names {
 			if !validID(id) || name == "" {
 				return fmt.Errorf("invalid audience name")
 			}
-		}
-	}
-	for id := range v.Visibility {
-		if !validID(id) {
-			return fmt.Errorf("invalid visibility ID")
-		}
-	}
-	for _, d := range v.Workdays {
-		if d < 1 || d > 7 {
-			return fmt.Errorf("invalid workday")
 		}
 	}
 	return nil

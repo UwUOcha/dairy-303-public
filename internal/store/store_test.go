@@ -616,7 +616,7 @@ func TestUsers(t *testing.T) {
 	}
 
 	// «Горячие» группы — это ровно те, к которым привязаны пользователи.
-	hot, err := db.HotGroupIDs(ctx)
+	hot, err := db.HotGroupIDs(ctx, "2025-09-01", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -961,7 +961,7 @@ func TestMigrationFromV2(t *testing.T) {
 			 VALUES('tg', '1', 232, 0, 180, 450, '', 0, 0),
 			       ('tg', '2', 232, 0, 180, NULL, '', 0, 0)`,
 			legacyStaffSchema,
-			`ALTER TABLE users DROP COLUMN tz_name; PRAGMA user_version = 2`,
+			`ALTER TABLE users DROP COLUMN tz_name; ALTER TABLE users DROP COLUMN teacher_id; PRAGMA user_version = 2`,
 		)
 		for _, stmt := range stmts {
 			if _, err := tx.ExecContext(ctx, stmt); err != nil {
@@ -1172,6 +1172,9 @@ func TestEnqueueChangeCarriesDays(t *testing.T) {
 	if n, err := db.EnqueueChange(ctx, 232, 2025, 9); err != nil || n != 1 {
 		t.Fatalf("постановка в очередь: n=%d err=%v", n, err)
 	}
+	if _, err := db.SaveMonth(ctx, moved); err != nil { // повторная проверка
+		t.Fatal(err)
+	}
 
 	payload := func() ChangePayload {
 		t.Helper()
@@ -1201,6 +1204,9 @@ func TestEnqueueChangeCarriesDays(t *testing.T) {
 	}
 	if n, err := db.EnqueueChange(ctx, 232, 2025, 9); err != nil || n != 0 {
 		t.Fatalf("повтор добавил %d сообщений (err=%v), ожидалось 0", n, err)
+	}
+	if _, err := db.SaveMonth(ctx, second); err != nil {
+		t.Fatal(err)
 	}
 	p := payload()
 	if len(p.Days) != 2 || p.Days[0] != 18 || p.Days[1] != 19 {
@@ -1446,7 +1452,7 @@ func TestMenuVersionMigrationAndPersistence(t *testing.T) {
 		if _, err := tx.ExecContext(ctx, `ALTER TABLE users DROP COLUMN menu_version`); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, legacyStaffSchema+`ALTER TABLE users DROP COLUMN tz_name; PRAGMA user_version = 8`)
+		_, err := tx.ExecContext(ctx, legacyStaffSchema+`ALTER TABLE users DROP COLUMN tz_name; ALTER TABLE users DROP COLUMN teacher_id; PRAGMA user_version = 8`)
 		return err
 	}); err != nil {
 		t.Fatal(err)

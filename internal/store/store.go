@@ -22,7 +22,7 @@ var schemaSQL string
 
 // schemaVersion — версия схемы в PRAGMA user_version. Увеличивается вместе с
 // добавлением новой миграции в upgrades.
-const schemaVersion = 16
+const schemaVersion = 20
 
 // upgrades[i] переводит существующую базу с версии i на версию i+1.
 //
@@ -32,6 +32,25 @@ const schemaVersion = 16
 // в которой их изменения уже есть, — например, добавлять колонку shadowed
 // поверх той, что создана schema.sql.
 var upgrades = map[int]func(context.Context, *sql.Tx) error{
+	// Посетители сайта для админ-панели, см. visits.go.
+	19: func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, webVisitsSchema)
+		return err
+	},
+	// Аккаунты, которым закрыт вход на сайт, см. webauth.go.
+	18: func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, webBlockedSchema)
+		return err
+	},
+	// Личные заметки к занятиям на сайте, см. notes.go.
+	17: func(ctx context.Context, tx *sql.Tx) error { _, err := tx.ExecContext(ctx, notesSchema); return err },
+	// Привязка к преподавателю вместо группы: человек, который не учится,
+	// смотрит в боте своё расписание преподавателя и получает новости о его
+	// правках.
+	16: func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `ALTER TABLE users ADD COLUMN teacher_id INTEGER NOT NULL DEFAULT 0;`+teacherBaselinesSchema+teacherFeedsSchema)
+		return err
+	},
 	15: migrateUserTimezone,
 	14: func(ctx context.Context, tx *sql.Tx) error {
 		_, e := tx.ExecContext(ctx, `ALTER TABLE bot_api_key RENAME TO bot_api_key_old;`+botKeySchema+`INSERT INTO bot_api_key SELECT * FROM bot_api_key_old; DROP TABLE bot_api_key_old;`)
@@ -216,6 +235,8 @@ type DB struct {
 	// path — путь к файлу базы. Нужен ровно для одного: сказать админ-панели,
 	// сколько база занимает на диске (см. fileSize).
 	path string
+	// confirm — выдержка правок перед новостью (см. change_hold.go).
+	confirm ChangeConfirm
 }
 
 // Open открывает или создаёт базу и приводит схему к актуальной версии.

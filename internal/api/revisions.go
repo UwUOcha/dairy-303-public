@@ -51,7 +51,14 @@ func (s *Server) handleScheduleHistory(w http.ResponseWriter, r *http.Request) {
 			}
 			return out
 		}
-		writeJSON(w, 200, map[string]any{"id": rev.ID, "created_at": rev.CreatedAt, "before_at": rev.BeforeAt, "before": filter(rev.Before), "after": filter(rev.After)})
+		before, after := filter(rev.Before), filter(rev.After)
+		// Что поменялось, считает ядро (schedule.Diff), как и для бота: сайт
+		// только рассказывает о правках, а не решает, что ими считать.
+		changes := schedule.Diff(before, after)
+		if changes == nil {
+			changes = []schedule.Change{}
+		}
+		writeJSON(w, 200, map[string]any{"id": rev.ID, "created_at": rev.CreatedAt, "before_at": rev.BeforeAt, "before": before, "after": after, "changes": changes})
 		return
 	}
 	revisions, err := s.db.ScheduleRevisions(ctx, group, mon)

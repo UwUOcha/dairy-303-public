@@ -59,6 +59,28 @@ func Handler(service Service, token string) http.Handler {
 				return
 			}
 			out, err = service.Schedule(r.Context(), q.Get("group"), q.Get("from"), q.Get("to"))
+		case "/v1/teacher-schedule":
+			q, e := url.ParseQuery(r.URL.RawQuery)
+			if e != nil {
+				fail(400, "invalid_request", "invalid query")
+				return
+			}
+			for key, values := range q {
+				if len(values) != 1 || (key != "teacher" && key != "from" && key != "to") {
+					fail(400, "invalid_request", "invalid query")
+					return
+				}
+			}
+			if !validID(q.Get("teacher")) || ValidateRange(q.Get("from"), q.Get("to")) != nil {
+				fail(400, "invalid_request", "teacher and range of at most 31 days required")
+				return
+			}
+			scheduler, ok := service.(TeacherScheduler)
+			if !ok {
+				fail(501, "not_supported", "teacher schedule unavailable")
+				return
+			}
+			out, err = scheduler.TeacherSchedule(r.Context(), q.Get("teacher"), q.Get("from"), q.Get("to"))
 		default:
 			fail(404, "not_found", "unknown endpoint")
 			return
@@ -149,6 +171,13 @@ func (c *Client) Schedule(ctx context.Context, g, f, t string) (v Snapshot, e er
 	e = c.get(ctx, "/v1/schedule?"+url.Values{"group": {g}, "from": {f}, "to": {t}}.Encode(), &v)
 	if e == nil {
 		e = ValidateSnapshot(v, g, f, t)
+	}
+	return
+}
+func (c *Client) TeacherSchedule(ctx context.Context, teacher, f, t string) (v TeacherSnapshot, e error) {
+	e = c.get(ctx, "/v1/teacher-schedule?"+url.Values{"teacher": {teacher}, "from": {f}, "to": {t}}.Encode(), &v)
+	if e == nil {
+		e = ValidateTeacherSnapshot(v, teacher, f, t)
 	}
 	return
 }

@@ -106,7 +106,10 @@ func TestPythonAdapterFeedsRealCoreWebsiteAndBot(t *testing.T) {
 	defer core.Close()
 	website := httptest.NewServer(web.New(sock, false, log, ""))
 	defer website.Close()
-	res, e := http.Get(fmt.Sprintf("%s/api/schedule/week?group=%d&monday=2026-09-07", website.URL, group))
+	// Текущая неделя: пары учебного адаптера еженедельные, а гостю открытого
+	// сайта далёкие недели без входа не показываются.
+	monday := now.AddDate(0, 0, -((int(now.Weekday()) + 6) % 7)).Format("2006-01-02")
+	res, e := http.Get(fmt.Sprintf("%s/api/schedule/week?group=%d&monday=%s", website.URL, group, monday))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -143,7 +146,7 @@ func TestPythonAdapterFeedsRealCoreWebsiteAndBot(t *testing.T) {
 	}
 	// Stop the independent adapter: cached schedules must remain usable.
 	command.Process.Kill()
-	res, e = http.Get(fmt.Sprintf("%s/api/schedule/week?group=%d&monday=2026-09-07", website.URL, group))
+	res, e = http.Get(fmt.Sprintf("%s/api/schedule/week?group=%d&monday=%s", website.URL, group, monday))
 	if e != nil {
 		t.Fatal(e)
 	}

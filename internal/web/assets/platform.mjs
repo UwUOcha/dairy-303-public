@@ -66,18 +66,18 @@ export function backButton(visible) {
     else telegram.BackButton.hide();
   }
 }
-export async function share(url, title) {
+export async function share(url, title, text = "") {
   if (navigator.share) {
     try {
-      await navigator.share({ title, url });
-      return "Поделились ссылкой";
+      await navigator.share(text ? { title, text, url } : { title, url });
+      return text ? "Поделились приглашением" : "Поделились ссылкой";
     } catch (e) {
       if (e.name === "AbortError") return "";
     }
   }
   if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(url);
-    return "Ссылка скопирована";
+    await navigator.clipboard.writeText(text ? `${text}\n${url}` : url);
+    return text ? "Приглашение скопировано" : "Ссылка скопирована";
   }
   return null;
 }

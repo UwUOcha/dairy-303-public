@@ -103,7 +103,7 @@ func (s *Server) handlePersonalBot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for key, values := range q {
-		if param == "" || key != param || len(values) != 1 || !validBotParam(key, values[0], r.URL.Path, time.Now().In(s.loc).Year()) {
+		if param == "" || key != param || len(values) != 1 || !validBotParam(key, values[0], r.URL.Path, s.clock.Now().Year()) {
 			writeJSON(w, 400, Error{Error: "invalid_query"})
 			return
 		}
@@ -118,7 +118,7 @@ func (s *Server) handlePersonalBot(w http.ResponseWriter, r *http.Request) {
 			Context
 			Timezone string `json:"timezone"`
 			Scope    string `json:"scope"`
-		}{cx, s.loc.String(), "schedule:read"})
+		}{cx, s.clock.Location().String(), "schedule:read"})
 		return
 	}
 	q.Set("group", strconv.FormatInt(group, 10))

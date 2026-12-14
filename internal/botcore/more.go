@@ -104,9 +104,13 @@ func (b *Bot) saveFeedback(ctx context.Context, user api.UserResponse, text stri
 	}
 	text = clampRunes(text, maxFeedbackLen)
 
+	// Подпись для автора: из какой группы человек — или что он преподаватель.
 	group := ""
-	if user.Group != nil {
+	switch {
+	case user.Group != nil:
 		group = user.Group.Name
+	case user.User.IsTeacher() && user.Teacher != nil:
+		group = "преподаватель " + user.Teacher.Name
 	}
 	id, wait, err := b.api.AddFeedback(ctx, store.Feedback{
 		Platform:  user.User.Platform,

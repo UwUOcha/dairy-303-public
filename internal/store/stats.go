@@ -27,6 +27,7 @@ import (
 type Stats struct {
 	Users   UserStats    `json:"users"`
 	Web     WebStats     `json:"web"`
+	Visits  VisitStats   `json:"visits"`
 	Content ContentStats `json:"content"`
 	Sync    SyncStats    `json:"sync"`
 	Outbox  OutboxStats  `json:"outbox"`
@@ -45,9 +46,12 @@ type WebStats struct {
 // UserStats — кто пользуется ботом.
 type UserStats struct {
 	Total int `json:"total"`
-	// Configured — довели настройку до выбора группы. Разница с Total — это
-	// те, кто нажал «старт» и ушёл: воронка входа в одной цифре.
-	Configured int          `json:"configured"`
+	// Configured — довели настройку до выбора группы или преподавателя.
+	// Разница с Total — это те, кто нажал «старт» и ушёл: воронка входа в
+	// одной цифре.
+	Configured int `json:"configured"`
+	// Teachers — сколько из настроивших смотрят расписание преподавателя.
+	Teachers   int          `json:"teachers"`
 	ByPlatform []LabelCount `json:"by_platform"`
 	Active1d   int          `json:"active_1d"`
 	Active7d   int          `json:"active_7d"`
@@ -179,6 +183,7 @@ func (db *DB) Stats(ctx context.Context, now time.Time, monthsAhead int) (Stats,
 	for _, step := range []func(context.Context, *Stats, time.Time) error{
 		db.statsUsers,
 		db.statsWeb,
+		db.statsVisits,
 		db.statsContent,
 		func(ctx context.Context, s *Stats, now time.Time) error {
 			return db.statsSync(ctx, s, now, monthsAhead)
@@ -202,7 +207,8 @@ func (db *DB) statsUsers(ctx context.Context, s *Stats, now time.Time) error {
 	month := now.AddDate(0, 0, -30).Unix()
 	err := db.r.QueryRowContext(ctx,
 		`SELECT COUNT(*),
-		        COALESCE(SUM(group_id > 0), 0),
+		        COALESCE(SUM(group_id > 0 OR teacher_id > 0), 0),
+		        COALESCE(SUM(group_id = 0 AND teacher_id > 0), 0),
 		        COALESCE(SUM(last_seen >= ?), 0),
 		        COALESCE(SUM(last_seen >= ?), 0),
 		        COALESCE(SUM(last_seen >= ?), 0),
@@ -212,7 +218,7 @@ func (db *DB) statsUsers(ctx context.Context, s *Stats, now time.Time) error {
 		        COALESCE(SUM(notify_on = 1 AND changes_on = 1), 0),
 		        COALESCE(SUM(notify_on = 1 AND empty_on = 1), 0)
 		 FROM users`, day, week, month).
-		Scan(&u.Total, &u.Configured, &u.Active1d, &u.Active7d, &u.Active30d,
+		Scan(&u.Total, &u.Configured, &u.Teachers, &u.Active1d, &u.Active7d, &u.Active30d,
 			&u.Notify.NotifyOn, &u.Notify.Morning, &u.Notify.Evening,
 			&u.Notify.Changes, &u.Notify.EmptyDays)
 	if err != nil {
@@ -229,13 +235,13 @@ func (db *DB) statsUsers(ctx context.Context, s *Stats, now time.Time) error {
 	// 1440 столбцов.
 	if u.MorningAt, err = db.minuteBuckets(ctx,
 		`SELECT morning_at / 60, COUNT(*) FROM users
-		 WHERE notify_on = 1 AND morning_on = 1 AND group_id > 0
+		 WHERE notify_on = 1 AND morning_on = 1 AND (group_id > 0 OR teacher_id > 0)
 		 GROUP BY morning_at / 60 ORDER BY 1`); err != nil {
 		return err
 	}
 	if u.EveningAt, err = db.minuteBuckets(ctx,
 		`SELECT evening_at / 60, COUNT(*) FROM users
-		 WHERE notify_on = 1 AND evening_on = 1 AND group_id > 0
+		 WHERE notify_on = 1 AND evening_on = 1 AND (group_id > 0 OR teacher_id > 0)
 		 GROUP BY evening_at / 60 ORDER BY 1`); err != nil {
 		return err
 	}
@@ -462,7 +468,10 @@ func (db *DB) minuteBuckets(ctx context.Context, query string, args ...any) ([]M
 	return out, rows.Err()
 }
 
+// statsWeb считает сохранённые входы. На открытом сайте войти может каждый,
+// кроме заблокированных, и список допуска сессии не фильтрует.
 func (db *DB) statsWeb(ctx context.Context, s *Stats, now time.Time) error {
+	p := profile.Current()
 	return db.r.QueryRowContext(ctx, `
  WITH allowed AS (
   SELECT platform,ext_id FROM web_allowlist
@@ -470,13 +479,14 @@ func (db *DB) statsWeb(ctx context.Context, s *Stats, now time.Time) error {
   UNION SELECT 'vk',? WHERE ?<>''
  ), valid_sessions AS (
   SELECT s.platform,s.ext_id FROM web_sessions s
-  JOIN allowed a ON a.platform=s.platform AND a.ext_id=s.ext_id
   WHERE s.expires>?
+    AND (? OR EXISTS(SELECT 1 FROM allowed a WHERE a.platform=s.platform AND a.ext_id=s.ext_id))
+    AND NOT EXISTS(SELECT 1 FROM web_blocked b WHERE b.platform=s.platform AND b.ext_id=s.ext_id)
  ), accounts AS (SELECT DISTINCT platform,ext_id FROM valid_sessions)
  SELECT (SELECT COUNT(*) FROM accounts),
         (SELECT COUNT(*) FROM valid_sessions),
         (SELECT COUNT(*) FROM allowed),
         (SELECT COUNT(*) FROM accounts WHERE platform='tg'),
-        (SELECT COUNT(*) FROM accounts WHERE platform='vk')`, profile.Current().AdminTG, profile.Current().AdminTG, profile.Current().AdminVK, profile.Current().AdminVK, now.Unix()).
+        (SELECT COUNT(*) FROM accounts WHERE platform='vk')`, p.AdminTG, p.AdminTG, p.AdminVK, p.AdminVK, now.Unix(), p.Access == "public").
 		Scan(&s.Web.SignedIn, &s.Web.Sessions, &s.Web.Allowed, &s.Web.Telegram, &s.Web.VK)
 }

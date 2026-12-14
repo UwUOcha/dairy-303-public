@@ -283,7 +283,7 @@ export function readPreferences(storage, cookie = "") {
         : 0,
     compareMode: ["nearby", "breaks", "free"].includes(data.compareMode)
       ? data.compareMode
-      : "nearby",
+      : "free",
     proximity: ["all", "floor", "room"].includes(data.proximity)
       ? data.proximity
       : "all",
@@ -379,16 +379,25 @@ export function placeLabel(
 // sessionKind — что это за испытание. Повторяет разбор сервера: карточку
 // экзамена надо отличать в сетке недели, а не только на экране сессии.
 export function sessionKind(classType) {
-  const canonical = { exam: "Экзамен", credit: "Зачёт", graded_credit: "Дифзачёт", consultation: "Консультация", coursework: "Курсовая" };
-  if (canonical[classType]) return canonical[classType];
+  const canonical = {
+    exam: "Экзамен",
+    credit: "Зачёт",
+    graded_credit: "Дифзачёт",
+    consultation: "Консультация",
+    coursework: "Курсовая",
+    test: "Контрольная",
+  };
   const t = String(classType || "")
     .trim()
     .toLocaleLowerCase("ru");
+  if (Object.hasOwn(canonical, t)) return canonical[t];
   if (t.startsWith("экз")) return "Экзамен";
   if (t.startsWith("диф")) return "Дифзачёт";
   if (t.startsWith("зач")) return "Зачёт";
   if (t.startsWith("конс")) return "Консультация";
-  if (t.startsWith("кп") || t.startsWith("курсов")) return "Курсовая";
+  if (t.startsWith("кп") || t.startsWith("курсов") || t.startsWith("курсп"))
+    return "Курсовая";
+  if (t === "кр" || t === "кр." || t.startsWith("контр")) return "Контрольная";
   return "";
 }
 

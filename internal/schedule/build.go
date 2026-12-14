@@ -152,9 +152,28 @@ func ShiftWorkday(date string, delta int, g Grid) string {
 	return FormatDate(t)
 }
 
+// HomeDay — какой день показывать по кнопке «Сегодня»: сам сегодняшний, если
+// он учебный по сетке или в нём всё-таки стоят пары, иначе ближайший учебный
+// день вперёд. В воскресенье занятий не бывает, и пустой экран «выходной» в
+// ответ на «Сегодня» — не то, за чем человек пришёл.
+//
+// lessons — занятия сегодняшнего дня; окна и отметки неучебного дня парами
+// не считаются (см. Lesson.Real).
+func HomeDay(today string, g Grid, lessons []Lesson) string {
+	t, err := ParseDate(today)
+	if err != nil || g.IsWorkday(t.Weekday()) {
+		return today
+	}
+	for _, l := range lessons {
+		if l.Date == today && l.Real() {
+			return today
+		}
+	}
+	return NearestWorkday(today, g)
+}
+
 // NearestWorkday возвращает саму дату, если день учебный, иначе ближайший
-// учебный день вперёд. Нужен, чтобы «сегодня» в воскресенье показывало
-// понедельник, а не пустой экран.
+// учебный день вперёд.
 func NearestWorkday(date string, g Grid) string {
 	t, err := ParseDate(date)
 	if err != nil {
@@ -177,7 +196,7 @@ func ComputeNow(d Day, at time.Time) Now {
 
 	for i := range d.Items {
 		it := &d.Items[i]
-		if it.Flags.Has(FlagEmpty) {
+		if !it.Real() {
 			continue
 		}
 		switch {

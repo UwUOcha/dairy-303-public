@@ -89,11 +89,11 @@ func (n *Notifier) tick(ctx context.Context) error {
 		return nil
 	}
 
-	// Расписание дня зависит только от тройки (группа, подгруппа, какая
-	// рассылка), а не от человека. Без этого кэша залп на всю группу
-	// превращался в отдельный запрос к raspd на каждого адресата — при пяти
-	// тысячах подписчиков на одну минуту это пять тысяч походов за одним и тем
-	// же ответом.
+	// Расписание дня зависит только от того, чьё оно (группа с подгруппой или
+	// преподаватель) и какая это рассылка, а не от человека. Без этого кэша
+	// залп на всю группу превращался в отдельный запрос к raspd на каждого
+	// адресата — при пяти тысячах подписчиков на одну минуту это пять тысяч
+	// походов за одним и тем же ответом.
 	day := newDayCache(n.core)
 
 	sent := 0
@@ -289,6 +289,48 @@ func (n *Notifier) render(ctx context.Context, it store.OutboxItem) (string, *Ke
 		}
 		return text, kb, nil
 
+	case store.OutboxTeacherChange:
+		var p store.TeacherChangePayload
+		if err := json.Unmarshal([]byte(it.Payload), &p); err != nil {
+			return "", nil, errors.Join(errInvalidPayload, err)
+		}
+		u, err := n.api.User(ctx, it.Platform, it.ExtID)
+		if err != nil {
+			return "", nil, err
+		}
+		// Пока сообщение ждало, человек мог переехать к другому
+		// преподавателю или в группу — тогда новость уже не про него.
+		if !ownTeacher(u, p.TeacherID) || !u.User.Notify || !u.User.Changes {
+			return "", nil, nil
+		}
+		// Привязанных к одному преподавателю бывает двое — с телеграма и с
+		// ВКонтакте; сводка у них одна и та же.
+		key := "teacher:" + it.Payload
+		if cached, ok := n.changes[key]; ok {
+			return cached.text, cached.kb, nil
+		}
+		resp, err := n.api.ChangeSummary(ctx, api.ChangeSummaryRequest{TeacherID: p.TeacherID, Before: p.Before})
+		if err != nil {
+			return "", nil, err
+		}
+		text, kb := PersonalChangeMessage(resp)
+		if n.changes != nil {
+			n.changes[key] = changeReply{text, kb}
+		}
+		return text, kb, nil
+
+	case store.OutboxAnnouncement:
+		var p store.AnnouncementPayload
+		if err := json.Unmarshal([]byte(it.Payload), &p); err != nil {
+			return "", nil, errors.Join(errInvalidPayload, err)
+		}
+		if p.Text == "" {
+			return "", nil, errInvalidPayload
+		}
+		// Текст готов целиком и одинаков для всех: ни обращения по имени, ни
+		// кнопок — его согласовывают заранее ровно в таком виде.
+		return p.Text, nil, nil
+
 	case store.OutboxFeedback:
 		var p store.FeedbackPayload
 		if err := json.Unmarshal([]byte(it.Payload), &p); err != nil {
@@ -316,9 +358,10 @@ var errInvalidPayload = errors.New("botcore: повреждённое тело �
 
 // dayCache схлопывает одинаковые сообщения рассылки.
 //
-// Текст зависит только от тройки (группа, подгруппа, вид рассылки): день
-// считается по часовому поясу вуза, один и тот же для всех адресатов. Значит
-// вся группа — это один запрос к raspd, а не сотня.
+// Текст зависит только от того, чьё это расписание (группа с подгруппой или
+// преподаватель), и от вида рассылки: день считается по часовому поясу вуза,
+// один и тот же для всех адресатов. Значит вся группа — это один запрос к
+// raspd, а не сотня.
 //
 // Решение «слать или промолчать» в кэш не попадает: оно зависит от настроек
 // человека, а не от дня. Кэшируется только сам день.
@@ -330,8 +373,8 @@ type dayCache struct {
 }
 
 type dayKey struct {
-	group, subgroup int64
-	kind            store.NotifyKind
+	scope api.Scope
+	kind  store.NotifyKind
 }
 
 func newDayCache(core *Bot) *dayCache {
@@ -339,7 +382,7 @@ func newDayCache(core *Bot) *dayCache {
 }
 
 func (c *dayCache) digest(ctx context.Context, u store.User, kind store.NotifyKind) (Digest, error) {
-	key := dayKey{u.GroupID, u.SubgroupID, kind}
+	key := dayKey{ownScope(u), kind}
 	if d, ok := c.items[key]; ok {
 		return d, nil
 	}

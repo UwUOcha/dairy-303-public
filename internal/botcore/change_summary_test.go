@@ -71,3 +71,14 @@ func TestPersonalSummaryLongEscapedChangesKeepUsefulPreview(t *testing.T) {
 		t.Fatal("unescaped upstream content")
 	}
 }
+
+// Источник пересоздал запись с новым id, ничего не поменяв: для человека это
+// та же пара, и «отменена… добавлена…» было бы ложной тревогой.
+func TestPersonalSummaryIgnoresRecreatedLesson(t *testing.T) {
+	old := item(1, 510, 605, "08:30 - 10:05", "Химия")
+	recreated := old
+	recreated.ID = 99
+	if text, kb := PersonalChangeMessage(summaryDay([]schedule.Item{old}, []schedule.Item{recreated})); text != "" || kb != nil {
+		t.Fatalf("пересоздание записи прислано правкой: %s", text)
+	}
+}

@@ -44,6 +44,12 @@ type Rasp struct {
 	WarnAfter time.Duration
 	// MonthTimeout — потолок на загрузку одного месяца.
 	MonthTimeout time.Duration
+	// ChangeConfirm — сколько правка должна простоять в ответах источника,
+	// прежде чем подписчики о ней узнают; ChangeLossConfirm — то же для
+	// правки, которая только убрала пары. Источник временно теряет занятия,
+	// и без выдержки за новостью о «правке» приходила новость об откате.
+	ChangeConfirm     time.Duration
+	ChangeLossConfirm time.Duration
 
 	// TZOffset — часовой пояс вуза в минутах от UTC. Расписание живёт по нему.
 	TZOffset int
@@ -84,7 +90,11 @@ type Bot struct {
 
 // Admin — конфигурация админ-панели admind.
 type Admin struct {
-	TrustedProxies []netip.Prefix
+	// TrustedProxies и TrustedProxyHosts — кому разрешено перезаписывать
+	// X-Forwarded-For: адреса и подсети как есть, а имена хостов webd
+	// перечитывает сам — контейнер прокси после перезапуска получает новый IP.
+	TrustedProxies    []netip.Prefix
+	TrustedProxyHosts []string
 	// SocketPath — сокет raspd: панель берёт статистику там же, где бот берёт
 	// расписание, и базу не открывает вовсе.
 	SocketPath string
@@ -135,11 +145,17 @@ func LoadAdmin() (Admin, error) {
 		return c, fmt.Errorf("ADMIN_ALLOW_IPS пуст — панель без вайтлиста не поднимается")
 	}
 	c.AllowIPs = allow
-	c.TrustedProxies, err = ParsePrefixes(os.Getenv("WEB_TRUSTED_PROXIES"))
+	c.TrustedProxies, c.TrustedProxyHosts, err = ParseProxies(os.Getenv("WEB_TRUSTED_PROXIES"))
 	if err != nil {
 		return c, fmt.Errorf("WEB_TRUSTED_PROXIES: %w", err)
 	}
 	return c, nil
+}
+
+func listFields(raw string) []string {
+	return strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == ' ' || r == '\t' || r == '\n'
+	})
 }
 
 // ParsePrefixes разбирает список адресов и подсетей через запятую или пробел.
@@ -149,24 +165,69 @@ func LoadAdmin() (Admin, error) {
 // способ однажды закрыть себе доступ опечаткой.
 func ParsePrefixes(raw string) ([]netip.Prefix, error) {
 	var out []netip.Prefix
-	for _, field := range strings.FieldsFunc(raw, func(r rune) bool {
-		return r == ',' || r == ' ' || r == '\t' || r == '\n'
-	}) {
-		if strings.Contains(field, "/") {
-			p, err := netip.ParsePrefix(field)
-			if err != nil {
-				return nil, fmt.Errorf("ADMIN_ALLOW_IPS: %q не подсеть: %w", field, err)
-			}
-			out = append(out, p.Masked())
-			continue
-		}
-		addr, err := netip.ParseAddr(field)
+	for _, field := range listFields(raw) {
+		p, err := parsePrefix(field)
 		if err != nil {
-			return nil, fmt.Errorf("ADMIN_ALLOW_IPS: %q не адрес: %w", field, err)
+			return nil, fmt.Errorf("ADMIN_ALLOW_IPS: %w", err)
 		}
-		out = append(out, netip.PrefixFrom(addr, addr.BitLen()))
+		out = append(out, p)
 	}
 	return out, nil
+}
+
+// ParseProxies разбирает список доверенных прокси: адреса и подсети, как
+// ParsePrefixes, и имена хостов — например, имя контейнера Caddy в сети
+// Docker. В ADMIN_ALLOW_IPS имён нет намеренно: там решает адрес клиента, и
+// доверять его DNS было бы дырой.
+func ParseProxies(raw string) ([]netip.Prefix, []string, error) {
+	var prefixes []netip.Prefix
+	var hosts []string
+	for _, field := range listFields(raw) {
+		if isHostname(field) {
+			hosts = append(hosts, strings.ToLower(field))
+			continue
+		}
+		p, err := parsePrefix(field)
+		if err != nil {
+			return nil, nil, err
+		}
+		prefixes = append(prefixes, p)
+	}
+	return prefixes, hosts, nil
+}
+
+func parsePrefix(field string) (netip.Prefix, error) {
+	if strings.Contains(field, "/") {
+		p, err := netip.ParsePrefix(field)
+		if err != nil {
+			return netip.Prefix{}, fmt.Errorf("%q не подсеть: %w", field, err)
+		}
+		return p.Masked(), nil
+	}
+	addr, err := netip.ParseAddr(field)
+	if err != nil {
+		return netip.Prefix{}, fmt.Errorf("%q не адрес: %w", field, err)
+	}
+	return netip.PrefixFrom(addr, addr.BitLen()), nil
+}
+
+// isHostname отличает имя от адреса с опечаткой: «10.0.0.300» из одних цифр и
+// точек — это сломанный IP, и молча резолвить его как имя нельзя.
+func isHostname(s string) bool {
+	if len(s) > 253 || s[0] == '-' || s[0] == '.' {
+		return false
+	}
+	letter := false
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z':
+			letter = true
+		case r >= '0' && r <= '9', r == '-', r == '.', r == '_':
+		default:
+			return false
+		}
+	}
+	return letter
 }
 
 // normalizeBase приводит префикс к виду "/admin" — с ведущей косой и без
@@ -209,7 +270,11 @@ func LoadRasp() (Rasp, error) {
 		StaleAfter:      envDur("RASP_STALE_AFTER", 6*time.Hour),
 		WarnAfter:       envDur("RASP_WARN_AFTER", 24*time.Hour),
 		MonthTimeout:    envDur("RASP_MONTH_TIMEOUT", 2*time.Minute),
-		TZOffset:        envInt("RASP_TZ_OFFSET", profile.Current().Offset()),
+		// Чуть меньше горячего обхода: подтверждает следующий проход, а
+		// пропажу пар — третий.
+		ChangeConfirm:     envDur("RASP_CHANGE_CONFIRM", 20*time.Minute),
+		ChangeLossConfirm: envDur("RASP_CHANGE_LOSS_CONFIRM", time.Hour),
+		TZOffset:          envInt("RASP_TZ_OFFSET", profile.Current().Offset()),
 	}
 	return c, nil
 }

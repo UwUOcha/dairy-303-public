@@ -48,6 +48,8 @@ func (b *Bot) webAuth(ctx context.Context, u Update) ([]Reply, bool, error) {
 	switch out.Error {
 	case "not_allowed":
 		return reply("Этот аккаунт пока не включён в закрытую бету «Между парами». Если тебя пригласили, напиши автору бота.")
+	case "blocked":
+		return reply("Вход на сайт для этого аккаунта закрыт. Если это ошибка, напиши автору бота.")
 	case "issued":
 		return reply("Код для этой ссылки уже выдан. Используй предыдущее сообщение или начни вход на сайте заново.")
 	case "":

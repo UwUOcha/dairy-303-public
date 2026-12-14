@@ -53,6 +53,23 @@ func run() error {
 			return e
 		}
 	}
+	if info.TeacherSchedule {
+		// Преподаватель берётся из проверенного месяца: отдельного каталога
+		// учётных записей контракт не требует.
+		teacher := ""
+		for _, l := range snapshot.Lessons {
+			for _, p := range l.Teachers {
+				if teacher == "" && p.ID != "" {
+					teacher = p.ID
+				}
+			}
+		}
+		if teacher != "" {
+			if _, e = client.TeacherSchedule(ctx, teacher, from.Format("2006-01-02"), to.Format("2006-01-02")); e != nil {
+				return e
+			}
+		}
+	}
 	fmt.Printf("OK · protocol %s · %s · %d groups · %d lessons in checked month\n", info.Version, info.Source, len(catalog.Groups), len(snapshot.Lessons))
 	return nil
 }

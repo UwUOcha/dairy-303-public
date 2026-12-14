@@ -1,9 +1,12 @@
 package vk
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -37,6 +40,11 @@ func TestErrorClassification(t *testing.T) {
 		{
 			name:      "внутренняя ошибка вконтакте",
 			err:       vkErr(vkapi.ErrServer),
+			wantRetry: 3 * time.Second,
+		},
+		{
+			name:      "html-страница вместо json от вконтакте",
+			err:       errors.New("api: invalid content-type(text/html)"),
 			wantRetry: 3 * time.Second,
 		},
 		{
@@ -113,5 +121,23 @@ func TestSnackbarEventData(t *testing.T) {
 	}
 	if got["type"] != "show_snackbar" || got["text"] != "привет" {
 		t.Errorf("event_data = %v", got)
+	}
+}
+
+func TestRedactPollErrorHidesKey(t *testing.T) {
+	raw := fmt.Errorf("longpoll-bot: %w", &url.Error{
+		Op:  "Get",
+		URL: "https://lp.vk.ru/whp/12345?act=a_check&key=secret-jwt-token&ts=85088&wait=25",
+		Err: context.DeadlineExceeded,
+	})
+	got := redactPollError(raw)
+	if strings.Contains(got, "secret-jwt-token") {
+		t.Fatalf("ключ longpoll утёк в журнал: %s", got)
+	}
+	if !strings.Contains(got, "key=REDACTED") || !strings.Contains(got, "context deadline exceeded") {
+		t.Errorf("потерян контекст ошибки: %s", got)
+	}
+	if !isTransientPollErr(raw) {
+		t.Error("DeadlineExceeded должен считаться штатным обрывом опроса")
 	}
 }

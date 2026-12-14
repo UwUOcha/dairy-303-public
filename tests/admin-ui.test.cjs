@@ -14,7 +14,7 @@ function panel(fetch) {
     appendChild(child){this.children.push(child);},
   });
   const context = vm.createContext({fetch, AbortController, setTimeout, clearTimeout,
-    document: {body:{dataset:{}}, getElementById(id){if(!nodes.has(id))nodes.set(id,node());return nodes.get(id);}, createElement:node,
+    document: {body:{dataset:{}}, getElementById(id){if(!nodes.has(id))nodes.set(id,node());return nodes.get(id);}, createElement:node, createElementNS:(_,tag)=>node(),
       createTextNode:text=>({textContent:String(text),children:[]})},
   });
   const source = fs.readFileSync('internal/admin/assets/app.js','utf8').replace(/start\(\);\s*$/, '');
@@ -112,4 +112,44 @@ test('website stats distinguish accounts, devices, zero and unavailable data', (
   assert.match(p.nodes.get('web-figures').children[0].textContent,/недоступна/);
   p.run('renderWeb({rasp:{stats:{}}})');
   assert.match(p.nodes.get('web-figures').children[0].textContent,/недоступна/);
+});
+
+// Посетители сайта: люди за три дня крупно, браузеры — подписью; среднее на
+// графике считается с первого дня с отметками, а не с начала месяца.
+test('website visitors show people, browsers and a fair daily average', () => {
+  const p = panel();
+  const by_day = Array.from({length: 30}, (_, i) => ({date: '2026-10-' + String(i + 1).padStart(2, '0'), count: i < 27 ? 0 : 4}));
+  p.run('renderVisits(' + JSON.stringify({rasp: {stats: {visits: {today: 3, active_3d: 5, active_7d: 8, active_30d: 9, browsers_3d: 7, by_day}}}}) + ')');
+  const cards = p.nodes.get('visit-figures').children;
+  assert.deepEqual(cards.map(c => c.children[0].textContent), ['5', '3', '8', '9']);
+  assert.match(cards[0].children[2].textContent, /7 браузеров/);
+  const labels = p.nodes.get('chart-visits').children[0].children.filter(n => n.textContent).map(n => n.textContent);
+  assert.ok(labels.includes('в среднем 4 в день'), labels.join(' | '));
+  p.run('renderVisits({rasp:{stats:{}}})');
+  assert.match(p.nodes.get('visit-figures').children[0].textContent, /недоступна/);
+});
+
+// Преподаватели настроили бота так же, как студенты, — только не на группу.
+// Подпись «выбрали группу» для них была бы неправдой.
+test('figures count teachers among configured users', () => {
+  const p = panel();
+  const view = (teachers) => JSON.stringify({
+    host: {uptime_sec: 1},
+    rasp: {rasp: {uptime_sec: 1}, stats: {
+      users: {total: 120, configured: 100, teachers, active_1d: 10, active_7d: 50},
+      content: {groups_active: 1, lessons: 1, db_bytes: 1},
+    }},
+  });
+  p.run('renderFigures(' + view(0) + ')');
+  assert.match(p.nodes.get('figures').children[0].children[2].textContent, /^100 выбрали группу · 50 за неделю$/);
+  p.run('renderFigures(' + view(7) + ')');
+  assert.match(p.nodes.get('figures').children[0].children[2].textContent, /^100 настроили, из них 7 преп\. · 50 за неделю$/);
+
+  // И отдельной строкой в «кто приходит».
+  const users = {configured: 100, probed: 100, blocked: 0, teachers: 7,
+    notify: {notify_on: 90, morning: 80, evening: 10, changes: 70, empty_days: 5}};
+  p.run('view = ' + JSON.stringify({rasp: {stats: {users}}}) + '; renderReach(view)');
+  const first = p.nodes.get('reach').children[0];
+  assert.equal(first.children[0].textContent, 'преподаватели');
+  assert.equal(first.children[1].children[0].textContent, '7');
 });

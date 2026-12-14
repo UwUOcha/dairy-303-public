@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"github.com/UwUOcha/dairy-303-public/internal/profile"
+	"github.com/UwUOcha/dairy-303-public/internal/schedule"
 	"html"
 	"io"
 	"net"
@@ -29,16 +30,13 @@ type page struct {
 	template string
 	config   string
 	up       *upstream
-	loc      *time.Location
+	clock    schedule.Clock
 }
 
 func newPage(index []byte, demo bool, up *upstream) *page {
 	cfg, _ := json.Marshal(publicConfig(demo))
-	loc, err := time.LoadLocation(profile.Current().Timezone)
-	if err != nil {
-		loc = time.UTC
-	}
-	return &page{template: profile.Current().Render(string(index), true), config: string(cfg), up: up, loc: loc}
+	return &page{template: profile.Current().Render(string(index), true), config: string(cfg), up: up,
+		clock: schedule.NewClock(profile.Current().Location())}
 }
 
 // render собирает страницу для запроса. Имя группы из ссылки попадает в
@@ -109,15 +107,12 @@ func (p *page) preload(ctx context.Context, r *http.Request, query url.Values, g
 // monday повторяет выбор недели, который делает страница: явная неделя, иначе
 // неделя показываемого дня, иначе текущая по часовому поясу вуза.
 func (p *page) monday(query url.Values) string {
-	pick := time.Now().In(p.loc)
 	for _, key := range []string{"week", "date"} {
-		if t, err := time.ParseInLocation("2006-01-02", query.Get(key), p.loc); err == nil {
-			pick = t
-			break
+		if t, err := schedule.ParseDate(query.Get(key)); err == nil {
+			return schedule.FormatDate(schedule.MondayOf(t))
 		}
 	}
-	shift := (int(pick.Weekday()) + 6) % 7
-	return pick.AddDate(0, 0, -shift).Format("2006-01-02")
+	return p.clock.ThisMonday()
 }
 
 // upstream — походы webd к приватному API ради самой страницы: имя группы для
@@ -174,6 +169,9 @@ func (g *upstream) groupName(ctx context.Context, id int64) string {
 		if time.Since(entry.at) < ttl {
 			return entry.name
 		}
+	}
+	if !upstreamAllowed(ctx) {
+		return entry.name
 	}
 	// Заголовок страницы не стоит того, чтобы занимать последний слот работы
 	// у настоящего расписания: не досталось — отдаём общий заголовок.
@@ -259,7 +257,7 @@ func notModified(w http.ResponseWriter, r *http.Request, tag string) bool {
 // week берёт у приватного API неделю группы. Ждём недолго: страница важнее
 // расписания в ней, а браузер всё равно запросит неделю сам.
 func (g *upstream) week(ctx context.Context, groupID, subgroupID int64, monday string) string {
-	if !g.enabled {
+	if !g.enabled || !upstreamAllowed(ctx) {
 		return ""
 	}
 	select {

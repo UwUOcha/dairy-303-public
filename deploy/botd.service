@@ -1,6 +1,6 @@
 [Unit]
 Description=боты (botd)
-Documentation=https://github.com/UwUOcha/dairy-303
+Documentation=https://github.com/UwUOcha/dairy-303-public
 After=network-online.target raspd.service
 Wants=network-online.target
 # Без демона расписания боту нечего показывать, но падать он не станет:

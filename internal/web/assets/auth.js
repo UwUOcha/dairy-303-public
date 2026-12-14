@@ -17,6 +17,20 @@ function clearData() {
 }
 clearData();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+if (typeof window !== 'undefined' && window.mpBoot) window.mpBoot.stage = 'ready';
+// Если выбрана системная тема, подстраиваемся за ОС без перезагрузки страницы.
+const themeMedia = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null;
+if (themeMedia?.addEventListener) {
+  themeMedia.addEventListener('change', () => {
+    let saved = '';
+    try { saved = JSON.parse(localStorage.getItem((installation.demo ? 'demo.' : '') + 'mp.preferences.v1') || '{}')?.theme || ''; } catch {}
+    if (saved === 'light' || saved === 'dark' || saved === 'night') return;
+    const effective = themeMedia.matches ? 'dark' : 'light';
+    document.documentElement.dataset.theme = effective;
+    const meta = $('meta[name="theme-color"]');
+    if (meta) meta.content = effective === 'dark' ? '#202620' : '#f6f7f4';
+  });
+}
 function remember() { try { pending ? sessionStorage.setItem(key, JSON.stringify(pending)) : sessionStorage.removeItem(key); } catch {} }
 // Телеграм по ссылке «?start=» отправляет команду за человека, ВКонтакте — нет.
 // Там ссылка только открывает диалог, а метка «?ref=» доезжает до бота лишь с

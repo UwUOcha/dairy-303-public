@@ -23,6 +23,13 @@ CREATE TABLE IF NOT EXISTS web_sessions(id TEXT PRIMARY KEY, token TEXT NOT NULL
 CREATE INDEX IF NOT EXISTS web_sessions_owner ON web_sessions(platform,ext_id);
 `
 
+// webBlockedSchema — аккаунты, которым вход на сайт закрыт в любом режиме
+// доступа. Отдельно от списка допуска: в открытом режиме войти может каждый,
+// и исключение из списка вход не закрывает.
+const webBlockedSchema = `
+CREATE TABLE IF NOT EXISTS web_blocked(platform TEXT NOT NULL, ext_id TEXT NOT NULL, added_at INTEGER NOT NULL, PRIMARY KEY(platform,ext_id));
+`
+
 type WebAuthRequest struct {
 	Op        string `json:"op"`
 	Platform  string `json:"platform,omitempty"`
@@ -52,6 +59,9 @@ type WebAuthResponse struct {
 	GroupID    int64       `json:"group_id,omitempty"`
 	SubgroupID int64       `json:"subgroup_id,omitempty"`
 	Devices    []WebDevice `json:"devices,omitempty"`
+	// Notes — заметки аккаунта хранятся на сервере: он в списке допуска или
+	// администратор. Остальным сайт держит заметки в браузере.
+	Notes bool `json:"notes,omitempty"`
 }
 
 func WebSecret() string {
@@ -69,15 +79,35 @@ func (db *DB) WebAuth(ctx context.Context, in WebAuthRequest) (out WebAuthRespon
 	now := time.Now().Unix()
 	err = db.tx(ctx, func(tx *sql.Tx) error {
 		deny := func(s string) error { out.Error = s; return nil }
+		// Открытый сайт пускает любого пользователя бота: вход там нужен для
+		// полного расписания и собственного лимита, а список допуска решает
+		// только, хранятся ли заметки человека на сервере (см. notes.go).
 		allowed := func(p, e string) bool {
-			if profile.Current().IsAdmin(p, e) {
-				return true
-			}
-			var n int
-			return tx.QueryRowContext(ctx, `SELECT 1 FROM web_allowlist WHERE platform=? AND ext_id=?`, p, e).Scan(&n) == nil
+			return !webBlocked(ctx, tx, p, e) && (profile.Current().Access == "public" || webListed(ctx, tx, p, e))
 		}
 		switch in.Op {
 		// Administrative operations are reachable only on the private Unix socket.
+		case "block", "unblock":
+			id, err := strconv.ParseInt(in.ExtID, 10, 64)
+			if err != nil || id <= 0 || (in.Platform != "tg" && in.Platform != "vk") {
+				return deny("invalid")
+			}
+			in.ExtID = strconv.FormatInt(id, 10)
+			if in.Op == "unblock" {
+				_, err = tx.ExecContext(ctx, `DELETE FROM web_blocked WHERE platform=? AND ext_id=?`, in.Platform, in.ExtID)
+				return err
+			}
+			// Блок завершает сессии и незавершённые входы сразу, но не трогает
+			// ни список допуска, ни заметки: снятый блок возвращает всё как было.
+			if _, err = tx.ExecContext(ctx, `INSERT INTO web_blocked(platform,ext_id,added_at) VALUES(?,?,?) ON CONFLICT(platform,ext_id) DO NOTHING`, in.Platform, in.ExtID, now); err != nil {
+				return err
+			}
+			for _, table := range []string{"web_sessions", "web_challenges"} {
+				if _, err = tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE platform=? AND ext_id=?`, in.Platform, in.ExtID); err != nil {
+					return err
+				}
+			}
+			return nil
 		case "allow", "deny":
 			id, err := strconv.ParseInt(in.ExtID, 10, 64)
 			if err != nil || id <= 0 || (in.Platform != "tg" && in.Platform != "vk") {
@@ -113,6 +143,9 @@ func (db *DB) WebAuth(ctx context.Context, in WebAuthRequest) (out WebAuthRespon
 			_, err := tx.ExecContext(ctx, `INSERT INTO web_challenges(id,browser,platform,expires) VALUES(?,?,?,?)`, webHash(out.Challenge), webHash(in.Browser), in.Platform, now+300)
 			return err
 		case "issue":
+			if webBlocked(ctx, tx, in.Platform, in.ExtID) {
+				return deny("blocked")
+			}
 			if !allowed(in.Platform, in.ExtID) {
 				return deny("not_allowed")
 			}
@@ -148,6 +181,9 @@ func (db *DB) WebAuth(ctx context.Context, in WebAuthRequest) (out WebAuthRespon
 				}
 				return deny("code")
 			}
+			if webBlocked(ctx, tx, p, e) {
+				return deny("blocked")
+			}
 			if !allowed(p, e) {
 				return deny("not_allowed")
 			}
@@ -168,6 +204,9 @@ func (db *DB) WebAuth(ctx context.Context, in WebAuthRequest) (out WebAuthRespon
 			_, err := tx.ExecContext(ctx, `DELETE FROM web_challenges WHERE id=?`, webHash(in.Challenge))
 			return err
 		case "bot_revoke":
+			if webBlocked(ctx, tx, in.Platform, in.ExtID) {
+				return deny("blocked")
+			}
 			if !allowed(in.Platform, in.ExtID) {
 				return deny("not_allowed")
 			}
@@ -187,6 +226,7 @@ func (db *DB) WebAuth(ctx context.Context, in WebAuthRequest) (out WebAuthRespon
 			out.Platform = p
 			out.ExtID = e
 			out.Admin = profile.Current().IsAdmin(p, e)
+			out.Notes = webListed(ctx, tx, p, e)
 			if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT group_id FROM users WHERE platform=?1 AND ext_id=?2),0),COALESCE((SELECT subgroup_id FROM users WHERE platform=?1 AND ext_id=?2),0)`, p, e).Scan(&out.GroupID, &out.SubgroupID); err != nil {
 				return err
 			}
@@ -219,4 +259,10 @@ func (db *DB) WebAuth(ctx context.Context, in WebAuthRequest) (out WebAuthRespon
 		}
 	})
 	return
+}
+
+// webBlocked — вход на сайт этому аккаунту закрыт (см. webBlockedSchema).
+func webBlocked(ctx context.Context, q rowQuerier, platform, extID string) bool {
+	var n int
+	return q.QueryRowContext(ctx, `SELECT 1 FROM web_blocked WHERE platform=? AND ext_id=?`, platform, extID).Scan(&n) == nil
 }

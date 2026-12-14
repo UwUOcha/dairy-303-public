@@ -1,6 +1,8 @@
+/* Inter или Manrope, если они есть на устройстве, иначе системный шрифт.
+   Arial в этом списке подменял San Francisco и Segoe UI на macOS и Windows. */
 @font-face {
   font-family: Interface;
-  src: local("Inter"), local("Manrope"), local("Arial");
+  src: local("Inter"), local("Manrope");
   font-display: swap;
 }
 :root {
@@ -17,7 +19,8 @@
   --bg: #f6f7f4;
   --surface: #fff;
   --text: #222621;
-  --muted: #6d746b;
+  /* Серый мелких подписей держит 4.5:1 и на фоне, и на подсветке --hover. */
+  --muted: #646b62;
   --line: #e4e8e0;
   --accent: #b9f466;
   --accent-text: #253716;
@@ -229,8 +232,8 @@
 :root[data-theme="night"] .slot-free {
   background: #171b2b;
 }
-:root[data-theme="night"] .legend i {
-  box-shadow: inset 0 0 0 1px #ddd8f044;
+:root[data-theme="night"] .legend span:nth-child(3) i {
+  --mark: var(--lab-text);
 }
 :root[data-theme="night"] .bottom-nav {
   background: #161a2b;
@@ -322,7 +325,7 @@ p {
 }
 h1 {
   font-size: 2.15rem;
-  letter-spacing: -0.06em;
+  letter-spacing: -0.04em;
   line-height: 1.16;
   font-weight: 730;
 }
@@ -347,6 +350,14 @@ p {
   font-weight: 650;
   letter-spacing: 0.1em;
   text-transform: uppercase;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .skip {
   position: fixed;
@@ -578,16 +589,17 @@ button.focus-card:hover {
 .comparison-modes {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  margin: 0 0 23px;
+  gap: 8px;
+  margin: 0 0 14px;
 }
 .comparison-modes button {
   border: 1px solid var(--line);
-  border-radius: 13px;
-  padding: 17px;
+  border-radius: 12px;
+  padding: 11px 14px;
   text-align: left;
   background: var(--surface);
   color: var(--text);
+  transition: background 0.15s, border-color 0.15s;
 }
 .comparison-modes button:hover {
   background: var(--hover);
@@ -599,21 +611,26 @@ button.focus-card:hover {
 .comparison-modes button > span {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  font-size: 0.925rem;
+  flex-wrap: nowrap;
+  gap: 7px;
+  font-size: 0.9rem;
   font-weight: 600;
+  min-width: 0;
+}
+.comparison-modes .mode-short {
+  display: none;
 }
 .comparison-modes button strong {
   margin-left: auto;
-  font-size: 1.25rem;
+  font-size: 1.05rem;
+  font-variant-numeric: tabular-nums;
 }
 .comparison-modes button small {
   display: block;
-  margin-top: 10px;
-  font-size: 0.8rem;
+  margin-top: 4px;
+  font-size: 0.76rem;
   color: var(--muted);
-  line-height: 1.5;
+  line-height: 1.35;
 }
 .comparison-modes button.active small {
   color: var(--green-text);
@@ -621,14 +638,14 @@ button.focus-card:hover {
 .comparison-filter {
   display: flex;
   align-items: center;
-  gap: 10px;
-  font-size: 0.875rem;
+  gap: 8px;
+  font-size: 0.825rem;
   color: var(--muted);
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 .comparison-filter select {
-  padding: 10px;
-  min-height: 42px;
+  padding: 8px 10px;
+  min-height: 38px;
   max-width: 100%;
   background: var(--surface);
   color: var(--text);
@@ -637,19 +654,19 @@ button.focus-card:hover {
 }
 .comparison-explanation {
   color: var(--muted);
-  font-size: 0.875rem;
-  line-height: 1.7;
-  margin: 0 0 20px;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  margin: 0 0 12px;
   max-width: 950px;
 }
 .proximity-list {
   display: grid;
-  gap: 14px;
+  gap: 12px;
 }
 .proximity-card {
   border: 1px solid var(--line);
-  border-radius: 13px;
-  padding: 18px;
+  border-radius: 12px;
+  padding: 15px 16px;
 }
 .proximity-heading {
   display: flex;
@@ -662,8 +679,8 @@ button.focus-card:hover {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  font-size: 0.875rem;
-  padding: 6px 9px;
+  font-size: 0.85rem;
+  padding: 5px 9px;
   border-radius: 7px;
   background: var(--blue);
   color: var(--blue-text);
@@ -674,58 +691,62 @@ button.focus-card:hover {
   color: var(--green-text);
 }
 .proximity-badge .icon {
-  width: 17px;
-  height: 17px;
+  width: 16px;
+  height: 16px;
 }
 .proximity-time {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
   gap: 10px;
-  margin: 16px 0;
+  margin: 12px 0;
 }
 .proximity-time strong {
-  font-size: 1.2rem;
-  letter-spacing: -0.035em;
+  font-size: 1.15rem;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
 }
 .proximity-time > span {
-  font-size: 0.875rem;
+  font-size: 0.85rem;
   color: var(--muted);
 }
 .proximity-pair {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 22px;
+  gap: 18px;
 }
 .proximity-lesson {
   display: grid;
-  gap: 8px;
-  padding-left: 13px;
-  border-left: 3px solid #b9a4e4;
+  gap: 6px;
+  padding-left: 12px;
+  border-left: 3px solid var(--purple-text);
 }
 .proximity-lesson + .proximity-lesson {
-  border-left-color: #9fbee7;
+  border-left-color: var(--blue-text);
 }
 .proximity-lesson > strong {
-  font-size: 0.925rem;
+  font-size: 0.9rem;
   font-weight: 600;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
+  line-height: 1.45;
+  overflow-wrap: break-word;
+  hyphens: auto;
 }
 .proximity-room {
   display: flex;
-  gap: 7px;
-  align-items: center;
-  font-size: 0.875rem;
+  gap: 6px;
+  align-items: flex-start;
+  font-size: 0.84rem;
 }
 .proximity-room .icon {
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+  flex-shrink: 0;
   color: var(--muted);
 }
 .proximity-note {
-  margin-top: 16px;
-  font-size: 0.8rem;
+  margin-top: 12px;
+  font-size: 0.78rem;
   color: var(--muted);
 }
 .proximity-footer {
@@ -733,49 +754,69 @@ button.focus-card:hover {
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
-  gap: 12px;
-  margin-top: 18px;
-  padding-top: 15px;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 12px;
   border-top: 1px solid var(--line);
 }
 @media (max-width: 900px) {
   .comparison-modes {
-    gap: 8px;
+    gap: 6px;
   }
   .comparison-modes button {
-    padding: 13px;
+    padding: 10px 11px;
   }
   .comparison-modes button > span {
-    font-size: 0.875rem;
+    font-size: 0.85rem;
   }
   .comparison-modes button small {
-    font-size: 0.75rem;
+    font-size: 0.72rem;
   }
 }
 @media (max-width: 650px) {
   .comparison-modes {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 8px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    margin-bottom: 10px;
   }
   .comparison-modes button {
-    padding: 12px 15px;
+    padding: 9px 8px;
+    text-align: center;
+  }
+  .comparison-modes button > span {
+    justify-content: center;
+    gap: 4px;
+    font-size: 0.8rem;
+  }
+  .comparison-modes button > span .icon {
+    display: none;
+  }
+  .comparison-modes .mode-full {
+    display: none;
+  }
+  .comparison-modes .mode-short {
+    display: inline;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .comparison-modes button small {
-    margin-top: 4px;
-    padding-left: 28px;
+    display: none;
   }
   .comparison-modes button strong {
-    font-size: 1.1rem;
+    margin-left: 2px;
+    font-size: 0.8rem;
+    opacity: 0.8;
   }
   .proximity-pair {
     grid-template-columns: minmax(0, 1fr);
-    gap: 17px;
+    gap: 14px;
   }
   .proximity-card {
-    padding: 14px;
+    padding: 13px;
   }
   .comparison-filter {
-    width: 100%;
+    width: auto;
   }
   .comparison-filter select {
     flex: 1;
@@ -815,24 +856,20 @@ button.focus-card:hover {
   padding: 0 38px 32px;
 }
 .topbar {
-  min-height: 91px;
-  border-bottom: 1px solid var(--line);
   display: flex;
   align-items: center;
   gap: 16px;
-  justify-content: space-between;
+  padding: 22px 0 18px;
 }
-.breadcrumb {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 0.875rem;
-  color: var(--muted);
+.topbar-start {
+  flex: 1;
+  min-width: 0;
 }
 .top-actions {
   display: flex;
   align-items: center;
   gap: 9px;
+  margin-left: auto;
 }
 .avatar {
   height: 35px;
@@ -889,7 +926,7 @@ button.focus-card:hover {
   justify-content: space-between;
   align-items: flex-start;
   gap: 16px;
-  margin: 32px 0 26px;
+  margin: 10px 0 26px;
 }
 .page-heading p {
   margin-top: 9px;
@@ -904,7 +941,6 @@ button.focus-card:hover {
   align-items: stretch;
   gap: 8px;
   flex-wrap: wrap;
-  justify-content: flex-end;
 }
 .subgroup-field {
   display: flex;
@@ -941,6 +977,34 @@ button.focus-card:hover {
 .group-controls .icon-button .icon {
   width: 22px;
   height: 22px;
+}
+/* История правок: значок с подписью, пока для подписи хватает ширины. */
+.group-controls .revisions-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: auto;
+  min-width: 52px;
+  padding: 9px 15px;
+}
+.revisions-label {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.revisions-icon[aria-checked="true"] {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: transparent;
+}
+@media (max-width: 1100px) {
+  .revisions-label {
+    display: none;
+  }
+  .group-controls .revisions-icon {
+    width: 52px;
+    padding: 9px;
+    justify-content: center;
+  }
 }
 .icon-button[aria-pressed="true"] {
   background: var(--green);
@@ -1028,14 +1092,13 @@ button.focus-card:hover {
   letter-spacing: -0.025em;
   font-weight: 650;
 }
-.content-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 258px;
-  gap: 24px;
-  align-items: start;
-}
 .schedule-area {
   min-width: 0;
+}
+/* Список дня — колонка для чтения: карточка на всю ширину монитора
+   растягивала одну строку текста на метр. */
+.schedule-area.is-day {
+  max-width: 900px;
 }
 .toolbar {
   display: flex;
@@ -1053,7 +1116,27 @@ button.focus-card:hover {
 .date-title {
   font-weight: 650;
   font-size: 1rem;
-  margin: 0 7px;
+}
+/* Диапазон недели открывает календарь — выглядит как текст со стрелкой,
+   а не как ещё одна рамка в строке. */
+.date-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: none;
+  white-space: nowrap;
+}
+.date-button:hover {
+  background: var(--hover);
+}
+.date-button > .icon {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
 }
 .segmented {
   display: inline-flex;
@@ -1167,7 +1250,8 @@ button.focus-card:hover {
   color: var(--text);
   display: block;
   margin: 13px 0 11px;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  hyphens: auto;
 }
 .lesson .lesson-meta {
   font-size: 0.75rem;
@@ -1176,12 +1260,12 @@ button.focus-card:hover {
 }
 .lesson .lesson-type {
   font-size: 0.75rem;
+  font-weight: 550;
   margin-top: 9px;
   display: inline-block;
-  padding: 3px 6px;
+  padding: 2px 7px;
   background: var(--lesson-tag-bg);
   color: inherit;
-  border: 1px solid currentColor;
   border-radius: 5px;
 }
 .free-day {
@@ -1207,28 +1291,49 @@ button.focus-card:hover {
 .session-banner {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 16px;
-  margin: 0 0 22px;
-  padding: 16px 18px;
-  border-radius: var(--radius);
+  gap: 12px;
+  width: 100%;
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--session-text) 22%, transparent);
+  border-radius: 12px;
   background: var(--session);
   color: var(--session-text);
+  text-align: left;
+  font-size: 0.875rem;
+  line-height: 1.45;
 }
-.session-banner > div:first-child {
-  display: flex;
-  gap: 13px;
-  align-items: flex-start;
+.session-banner:hover {
+  border-color: var(--session-text);
+}
+.session-banner .session-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  padding: 3px 9px 3px 7px;
+  background: color-mix(in srgb, var(--session-text) 12%, transparent);
+  font-size: 0.75rem;
+}
+.session-banner .icon {
+  width: 16px;
+  height: 16px;
+}
+.session-text {
+  flex: 1;
   min-width: 0;
 }
-.session-banner h2 {
-  font-size: 1rem;
-  margin-bottom: 4px;
+.session-text > span {
+  white-space: nowrap;
 }
-.session-banner p {
-  font-size: 0.875rem;
-  line-height: 1.55;
+.session-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
 }
 .session-day {
   margin: 20px 0 0;
@@ -1349,7 +1454,7 @@ button.focus-card:hover {
   background-image: repeating-linear-gradient(
     135deg,
     transparent 0 7px,
-    var(--hover) 7px 14px
+    color-mix(in srgb, var(--hover) 60%, transparent) 7px 14px
   );
 }
 .slot-free b {
@@ -1357,11 +1462,9 @@ button.focus-card:hover {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-/* Утро без пар — единственное окно, из-за которого приезжают зря. */
+/* Утро без пар: полоса без штриховки, чтобы не спорить с первой парой. */
 .slot-free.lead {
-  border-style: solid;
-  border-color: var(--green-text);
-  color: var(--green-text);
+  background-image: none;
 }
 .day-row .slot-free {
   flex: 1;
@@ -1391,24 +1494,27 @@ button.focus-card:hover {
   align-items: center;
   gap: 6px;
 }
+/* Пастельный квадрат на светлом фоне почти не виден: его держит обводка
+   цветом текста того же типа занятий, как у самих карточек. */
 .legend i {
-  width: 8px;
-  height: 8px;
+  --mark: var(--purple-text);
+  width: 10px;
+  height: 10px;
   border-radius: 3px;
   background: var(--purple);
+  box-shadow: inset 0 0 0 1px var(--mark);
 }
 .legend span:nth-child(2) i {
+  --mark: var(--blue-text);
   background: var(--blue);
 }
 .legend span:nth-child(3) i {
+  --mark: var(--peach-text);
   background: var(--peach);
 }
 .legend span:nth-child(4) i {
+  --mark: var(--session-text);
   background: var(--session);
-}
-.rail {
-  display: grid;
-  gap: 18px;
 }
 .panel {
   background: var(--surface);
@@ -1424,19 +1530,29 @@ button.focus-card:hover {
   width: 100%;
   margin-top: 16px;
 }
-.mini-calendar .month {
+.calendar-dialog {
+  width: min(420px, calc(100% - 28px));
+}
+.calendar-month {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 19px;
-  font-size: 0.9rem;
-  font-weight: 600;
+  margin-bottom: 12px;
+  font-size: 1rem;
 }
 .calendar-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 5px 2px;
+  gap: 4px;
   text-align: center;
+}
+.calendar-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 18px;
 }
 .calendar-grid span {
   font-size: 0.7rem;
@@ -1446,11 +1562,12 @@ button.focus-card:hover {
 .calendar-grid button {
   border: 0;
   background: none;
-  border-radius: 7px;
-  font-size: 0.75rem;
+  border-radius: 9px;
+  font-size: 0.875rem;
   padding: 8px 0;
   color: var(--text);
-  min-height: 31px;
+  min-height: 42px;
+  font-variant-numeric: tabular-nums;
 }
 .calendar-grid button:hover {
   background: var(--hover);
@@ -1487,13 +1604,18 @@ button.focus-card:hover {
   border-color: transparent;
 }
 .freshness {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 20px;
   font-size: 0.75rem;
-  line-height: 1.7;
+  line-height: 1.5;
   color: var(--muted);
-  padding: 0 5px;
 }
-.freshness p {
-  margin-bottom: 6px;
+.freshness .icon {
+  width: 14px;
+  height: 14px;
 }
 .notice {
   display: flex;
@@ -1512,6 +1634,36 @@ button.focus-card:hover {
   background: var(--peach);
   color: var(--peach-text);
   border-color: transparent;
+}
+.source-outage > div:first-of-type {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.source-outage strong {
+  display: block;
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+}
+.source-outage > div:last-child {
+  text-align: right;
+  white-space: nowrap;
+}
+@media (max-width: 520px) {
+  .source-outage.notice {
+    display: block;
+  }
+  .source-outage .icon {
+    float: left;
+    margin: 2px 8px 0 0;
+  }
+  .source-outage > div:last-child {
+    margin-top: 5px;
+    text-align: left;
+    white-space: normal;
+  }
+  .source-outage #outage-duration {
+    display: inline;
+  }
 }
 .notice.demo {
   background: var(--green);
@@ -1556,6 +1708,7 @@ button.focus-card:hover {
 .welcome h1 {
   font-size: 3rem;
   max-width: 560px;
+  margin-top: 18px;
 }
 .welcome .lead {
   color: var(--muted);
@@ -1580,6 +1733,149 @@ button.focus-card:hover {
 .welcome-features p {
   color: var(--muted);
   font-size: 0.875rem;
+}
+.welcome-steps {
+  list-style: none;
+  padding: 0;
+  margin: 30px 0 0;
+  display: grid;
+  gap: 15px;
+}
+.welcome-step {
+  background: var(--surface);
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+.welcome-step h2 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 1.15rem;
+  margin-bottom: 16px;
+}
+/* Группа — единственный обязательный шаг, тема — второстепенный: у неё
+   тише заголовок и нет фона карточки. */
+.welcome-theme {
+  background: none;
+}
+.welcome-theme h2 {
+  font-size: 1rem;
+  margin-bottom: 12px;
+}
+.welcome-optional {
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+.welcome-group .search-field input {
+  font-size: 1rem;
+}
+.welcome-step > .small {
+  margin-top: 14px;
+}
+.welcome-step .search-field {
+  background: var(--bg);
+}
+.welcome-results:empty {
+  display: none;
+}
+.welcome-catalog .button {
+  margin-top: 8px;
+}
+.welcome-done {
+  margin-top: 20px;
+}
+/* Превью рисует саму тему, а не текущую: цвета взяты из палитр выше. */
+.theme-options {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.theme-option {
+  position: relative;
+  display: grid;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  cursor: pointer;
+}
+.theme-option:hover {
+  background: var(--hover);
+}
+.theme-option input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.theme-option:has(input:checked) {
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 1px var(--focus-ring);
+}
+.theme-option:has(input:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.theme-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.theme-name .icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+.theme-preview {
+  --p-bg: #f6f7f4;
+  --p-side: #222820;
+  --p-surface: #fff;
+  --p-accent: #b9f466;
+  display: grid;
+  grid-template-columns: 1fr 2fr;
+  grid-template-rows: 1fr 1fr;
+  gap: 5px;
+  height: 64px;
+  padding: 7px;
+  border-radius: 9px;
+  border: 1px solid #8884;
+  background: var(--p-bg);
+}
+.theme-preview i {
+  border-radius: 4px;
+  background: var(--p-surface);
+}
+.theme-preview i:first-child {
+  grid-row: span 2;
+  background: var(--p-side);
+}
+.theme-preview i:last-child {
+  background: var(--p-accent);
+}
+.theme-preview-dark {
+  --p-bg: #161a16;
+  --p-side: #0f120f;
+  --p-surface: #202620;
+}
+.theme-preview-night {
+  --p-bg: radial-gradient(circle at 70% 30%, #fff8 0 1px, transparent 1.5px),
+    radial-gradient(circle at 30% 80%, #fff6 0 1px, transparent 1.5px), #101322;
+  --p-side: #161a2c;
+  --p-surface: #1c2033;
+  --p-accent: #c1b5df;
+}
+.theme-preview-system {
+  --p-bg: linear-gradient(115deg, #f6f7f4 50%, #161a16 50%);
+  --p-surface: #8883;
 }
 .day-list {
   display: grid;
@@ -1773,47 +2069,63 @@ button.focus-card:hover {
   border-radius: 4px;
 }
 .comparison-controls {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  flex-wrap: wrap;
-  padding: 22px;
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  margin-bottom: 23px;
+  margin-bottom: 14px;
 }
-.comparison-controls .group-switch {
+.comparison-groups {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.comparison-groups .group-switch {
   flex: 1;
+  min-width: 0;
+}
+.comparison-groups > .icon {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.comparison-subgroups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
 }
 .comparison-controls label {
-  display: grid;
-  gap: 6px;
-  font-size: 0.75rem;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
   color: var(--muted);
 }
 .comparison-controls select {
-  min-height: 42px;
+  min-height: 36px;
   max-width: 210px;
   border: 1px solid var(--line);
   border-radius: 9px;
   background: var(--surface);
   color: var(--text);
-  padding: 8px;
+  padding: 6px 10px;
 }
 .meet-day {
-  padding: 22px;
+  padding: 16px 18px;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  margin-bottom: 16px;
+  margin-bottom: 12px;
 }
 .meet-day-heading {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 12px;
-  margin-bottom: 22px;
+  margin-bottom: 12px;
 }
 .meet-day-heading span {
   font-size: 0.8rem;
@@ -1822,7 +2134,7 @@ button.focus-card:hover {
 .timeline-axis {
   display: flex;
   justify-content: space-between;
-  margin: 0 0 8px 95px;
+  margin: 0 0 6px 95px;
   font-size: 0.7rem;
   color: var(--muted);
 }
@@ -1831,12 +2143,12 @@ button.focus-card:hover {
   grid-template-columns: 85px minmax(0, 1fr);
   gap: 10px;
   align-items: center;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
   font-size: 0.75rem;
 }
 .timeline {
   position: relative;
-  height: 29px;
+  height: 24px;
   background: var(--hover);
   border-radius: 5px;
   overflow: hidden;
@@ -1845,18 +2157,18 @@ button.focus-card:hover {
   position: absolute;
   top: 0;
   height: 100%;
-  background: #c5b4ed;
+  background: color-mix(in srgb, var(--purple-text) 45%, var(--surface));
   border-radius: 4px;
   min-width: 1px;
 }
 .timeline-row:nth-of-type(even) .time-block {
-  background: #aac9f0;
+  background: color-mix(in srgb, var(--blue-text) 45%, var(--surface));
 }
 .meeting-slots {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 19px;
+  margin-top: 12px;
 }
 .meeting-slot {
   display: flex;
@@ -2082,10 +2394,6 @@ body {
     padding-left: 55px;
     padding-right: 55px;
   }
-  .content-layout {
-    grid-template-columns: minmax(0, 1fr) 285px;
-    gap: 32px;
-  }
   .lesson {
     padding: 16px;
     min-height: 155px;
@@ -2106,18 +2414,6 @@ body {
   }
   .page {
     padding: 0 24px 30px;
-  }
-  .content-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .rail {
-    grid-template-columns: 1fr 1fr;
-  }
-  .rail .freshness {
-    grid-column: 1/-1;
-  }
-  .mini-calendar {
-    display: none;
   }
   .teacher-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2201,12 +2497,13 @@ body {
       calc(105px + max(env(safe-area-inset-bottom), var(--tg-bottom, 0px)));
   }
   .topbar {
-    min-height: 74px;
-    padding-top: env(safe-area-inset-top);
-    gap: 8px;
+    flex-wrap: wrap;
+    gap: 10px 8px;
+    padding: calc(12px + env(safe-area-inset-top)) 0 12px;
   }
-  .breadcrumb {
-    display: none;
+  .topbar-start {
+    order: 2;
+    flex: 1 0 100%;
   }
   .mobile-brand {
     display: flex;
@@ -2225,15 +2522,14 @@ body {
   .top-actions .button {
     padding: 9px;
   }
-  .top-actions .button span,
-  .avatar {
+  .top-actions .button span {
     display: none;
   }
   h1 {
     font-size: 1.9rem;
   }
   .page-heading {
-    margin: 26px 0 20px;
+    margin: 8px 0 20px;
     gap: 17px;
   }
   .page-heading p {
@@ -2259,12 +2555,8 @@ body {
     flex: 1;
     max-width: none;
   }
-  /* Расписание открывают ради расписания: подзаголовок и две карточки со
-     статистикой (она целиком есть на вкладке «Статистика») отодвигали сетку
-     почти на экран вниз. */
-  .route-schedule .page-heading p {
-    display: none;
-  }
+  /* Две карточки со статистикой (она целиком есть на вкладке «Статистика»)
+     отодвигали сетку почти на экран вниз. */
   .summary-row > .summary-card:not(.featured) {
     display: none;
   }
@@ -2285,9 +2577,6 @@ body {
   }
   .summary-card .caption {
     font-size: 0.75rem;
-  }
-  .content-layout {
-    gap: 23px;
   }
   .date-title {
     font-size: 0.9rem;
@@ -2333,14 +2622,8 @@ body {
   .date-controls .today-button {
     padding: 8px;
   }
-  .rail {
-    grid-template-columns: 1fr;
-  }
   .meet-panel {
     padding: 20px;
-  }
-  .rail .freshness {
-    grid-column: auto;
   }
   .week-grid {
     grid-template-columns: repeat(6, 150px);
@@ -2366,8 +2649,8 @@ body {
     bottom: 0;
     left: 0;
     right: 0;
-    padding: 8px 5px
-      calc(8px + max(env(safe-area-inset-bottom), var(--tg-bottom, 0px)));
+    padding: 6px 5px
+      calc(6px + max(env(safe-area-inset-bottom), var(--tg-bottom, 0px)));
     background: var(--surface);
     border-top: 1px solid var(--line);
   }
@@ -2375,11 +2658,11 @@ body {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 5px;
+    gap: 3px;
     color: var(--muted);
     text-decoration: none;
-    font-size: 0.65rem;
-    padding: 7px 0;
+    font-size: 0.7rem;
+    padding: 6px 0;
     border-radius: 10px;
   }
   .bottom-nav a.active {
@@ -2394,24 +2677,33 @@ body {
     gap: 13px;
   }
   .comparison-controls {
-    gap: 12px;
-    padding: 15px;
+    gap: 10px;
+    padding: 12px;
   }
-  .comparison-controls .group-switch {
-    flex-basis: 100%;
+  .comparison-groups {
+    flex-wrap: wrap;
+    gap: 8px;
   }
-  .comparison-controls > .icon {
+  .comparison-groups .group-switch {
+    flex: 1 1 140px;
+  }
+  .comparison-groups > .icon {
     display: none;
   }
+  .comparison-subgroups {
+    gap: 8px;
+  }
   .comparison-controls label {
-    flex: 1;
+    display: grid;
+    gap: 4px;
+    flex: 1 1 130px;
   }
   .comparison-controls select {
     max-width: 100%;
     width: 100%;
   }
   .meet-day {
-    padding: 18px 14px;
+    padding: 13px 14px;
   }
   .meet-day-heading {
     align-items: flex-start;
@@ -2459,6 +2751,47 @@ body {
     margin-top: 25px;
     gap: 10px;
   }
+  .welcome-step {
+    padding: 18px;
+  }
+  /* На телефоне поиск группы обязан попасть на первый экран: заголовок
+     короче, отступы меньше, а темы — одной строкой мелких превью. */
+  .welcome {
+    padding-top: 18px;
+  }
+  .welcome .lead {
+    margin: 12px 0 18px;
+  }
+  .welcome-steps {
+    margin-top: 0;
+  }
+  .welcome-theme {
+    padding: 4px 0 0;
+    border: 0;
+  }
+  .theme-options {
+    gap: 6px;
+  }
+  .theme-option {
+    gap: 6px;
+    padding: 6px;
+    border-radius: 12px;
+  }
+  .theme-preview {
+    height: 34px;
+    padding: 4px;
+    gap: 3px;
+    border-radius: 7px;
+  }
+  .theme-name {
+    justify-content: center;
+    text-align: center;
+    font-size: 0.72rem;
+    line-height: 1.2;
+  }
+  .theme-name .icon {
+    display: none;
+  }
   .welcome-features article {
     padding: 18px;
   }
@@ -2466,7 +2799,8 @@ body {
     margin-top: 10px;
   }
   .welcome h1 {
-    font-size: 2.4rem;
+    font-size: 1.9rem;
+    margin-top: 10px;
   }
   .teacher-card .avatar {
     display: grid;
@@ -2494,7 +2828,7 @@ body {
 }
 @media (max-width: 360px) {
   .bottom-nav a {
-    font-size: 0.6rem;
+    font-size: 0.65rem;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -2516,7 +2850,6 @@ body {
   .sidebar,
   .topbar,
   .bottom-nav,
-  .rail,
   .toolbar button,
   .notice,
   .page-heading .inline-actions,
@@ -2526,9 +2859,16 @@ body {
   #toast {
     display: none !important;
   }
-  .app-shell,
-  .content-layout {
+  .app-shell {
     display: block;
+  }
+  /* На бумаге шапки нет — группу называет заголовок страницы. */
+  .sr-only {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+    margin: 0 0 16px;
   }
   .page {
     padding: 0;
@@ -2777,19 +3117,19 @@ body {
 }
 .kind-bar .lecture,
 .kind-legend .lecture i {
-  background: var(--purple);
+  background: color-mix(in srgb, var(--purple-text) 55%, var(--purple));
 }
 .kind-bar .practice,
 .kind-legend .practice i {
-  background: var(--blue);
+  background: color-mix(in srgb, var(--blue-text) 55%, var(--blue));
 }
 .kind-bar .lab,
 .kind-legend .lab i {
-  background: var(--peach);
+  background: color-mix(in srgb, var(--peach-text) 55%, var(--peach));
 }
 .kind-bar .session,
 .kind-legend .session i {
-  background: var(--session);
+  background: color-mix(in srgb, var(--session-text) 55%, var(--session));
 }
 .kind-bar .other,
 .kind-legend .other i {
@@ -2873,7 +3213,7 @@ button.subject-row {
 }
 .subject-lesson {
   display: grid;
-  grid-template-columns: 64px minmax(0, 1fr) auto;
+  grid-template-columns: 74px minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
   width: 100%;
@@ -2899,8 +3239,16 @@ button.subject-row {
 }
 /* Прошедшее занятие не исчезает: по нему видно, что уже было, и какая тема
    осталась в примечании. Но спорить за внимание с будущим оно не должно. */
+.subject-lesson:hover {
+  background: var(--hover);
+  border-color: var(--muted);
+}
 .subject-lesson.past {
-  background: var(--surface);
+  opacity: 0.65;
+}
+.subject-lesson.past:hover,
+.subject-lesson.past:focus-visible {
+  opacity: 1;
 }
 .subject-when {
   display: grid;
@@ -2909,6 +3257,7 @@ button.subject-row {
 }
 .subject-when strong {
   font-size: 1.05rem;
+  white-space: nowrap;
 }
 .subject-when small {
   color: var(--muted);
@@ -2942,7 +3291,7 @@ button.subject-row {
 }
 @media (max-width: 650px) {
   .subject-lesson {
-    grid-template-columns: 58px minmax(0, 1fr);
+    grid-template-columns: 64px minmax(0, 1fr);
     padding: 10px;
   }
   .subject-lesson .lesson-type {
@@ -2957,7 +3306,7 @@ button.subject-row {
    без corner-shape используют исходные круглые углы выше. */
 @supports (corner-shape: squircle) {
   :is(.summary-card, .panel, .session-banner, .comparison-controls, .meet-day,
-      .welcome-features article, dialog) {
+      .welcome-features article, .welcome-step, dialog) {
     corner-shape: squircle;
     border-radius: 32px;
   }
@@ -2969,9 +3318,9 @@ button.subject-row {
   }
   :is(.button, .icon-button, .nav-link, .bot-links a, .segmented,
       .day-heading.today, .day-tabs button, .notice, .changes-bar,
-      .session-item, .pick-option, .bottom-nav a, #toast,
-      .setting-row select, .subgroup-select, .comparison-filter select,
-      .comparison-controls select) {
+      .session-item, .pick-option, .bottom-nav a, #toast, .day-live,
+      .week-summary, .setting-row select, .subgroup-select,
+      .comparison-filter select, .comparison-controls select) {
     corner-shape: squircle;
     border-radius: 18px;
   }
@@ -3090,14 +3439,14 @@ button.subject-row {
 .teacher-week-stats strong { font-size: 1.05rem; color: var(--text); margin-right: 3px; }
 .teacher-day { margin-bottom: 24px; }
 .teacher-day-heading { justify-content: flex-start; margin-bottom: 12px; gap: 8px 12px; }
-.teacher-day-heading h3 { margin: 0; text-transform: capitalize; font-size: .85rem; }
+.teacher-day-heading h3 { margin: 0; font-size: .9rem; }
 .teacher-day-heading > .small { margin-left: auto; font-size: .7rem; }
 .teacher-today { color: var(--green-text); background: var(--green); border-radius: 5px; padding: 3px 6px; font-size: .65rem; }
-.teacher-lesson { display: flex; width: 100%; align-items: center; gap: 18px; text-align: left; padding: 20px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; margin-top: 8px; }
+.teacher-lesson { display: flex; width: 100%; align-items: center; gap: 18px; text-align: left; padding: 14px 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; margin-top: 8px; }
 .teacher-lesson:hover { border-color: var(--focus-ring); background: var(--hover); }
 .teacher-time { align-self: flex-start; min-width: 52px; font-size: 1rem; font-variant-numeric: tabular-nums; font-weight: 650; }
 .teacher-time small { display: block; color: var(--muted); margin-top: 5px; font-size: .75rem; font-weight: 400; }
-.teacher-lesson-body { flex: 1; min-width: 0; display: grid; justify-items: start; gap: 8px; }
+.teacher-lesson-body { flex: 1; min-width: 0; display: grid; justify-items: start; gap: 6px; }
 .teacher-lesson-body > strong { font-size: .95rem; overflow-wrap: anywhere; }
 .teacher-kind { font-size: .65rem; padding: 3px 7px; border-radius: 4px; background: var(--bg); color: var(--muted); }
 .teacher-kind.lecture { background: var(--purple); color: var(--purple-text); }
@@ -3153,64 +3502,6 @@ article.teacher-subject:hover { border-color: var(--line); }
   --revision-add-bg: #243a30;
   --revision-del: #ffacb5;
   --revision-del-bg: #432c35;
-}
-.revisions-toggle-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  border-block: 1px solid var(--line);
-  padding: 12px 0;
-  margin: 4px 0 24px;
-}
-.revisions-toggle-row > span {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  font-size: 13px;
-  color: var(--muted);
-}
-.revisions-toggle-row small {
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 3px 6px;
-  font-size: 10px;
-  white-space: nowrap;
-}
-.revisions-switch {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  background: none;
-  border: 0;
-  padding: 6px 0 6px 12px;
-  font-weight: 600;
-  min-height: 44px;
-}
-.revisions-switch i {
-  position: relative;
-  width: 38px;
-  height: 23px;
-  border-radius: 30px;
-  background: var(--muted);
-}
-.revisions-switch i::after {
-  content: "";
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 17px;
-  height: 17px;
-  border-radius: 50%;
-  background: var(--surface);
-  transition: transform 0.15s;
-}
-.revisions-switch[aria-checked="true"] i {
-  background: var(--accent);
-}
-.revisions-switch[aria-checked="true"] i::after {
-  transform: translateX(15px);
-  background: var(--accent-text);
 }
 .revisions-panel {
   padding: 22px 24px;
@@ -3348,8 +3639,26 @@ article.teacher-subject:hover { border-color: var(--line); }
 .revision-removed .revision-card-mark {
   color: var(--revision-del);
 }
+.revision-detail-mark {
+  display: inline-flex;
+  align-items: center;
+  margin: 4px 0 0;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: var(--hover);
+}
+.revision-detail-mark.revision-added {
+  color: var(--revision-add);
+  background: var(--revision-add-bg);
+}
+.revision-detail-mark.revision-removed {
+  color: var(--revision-del);
+  background: var(--revision-del-bg);
+}
 .revision-lesson .lesson-type {
   color: var(--muted);
+  background: var(--hover);
 }
 .revision-day-list {
   display: grid;
@@ -3360,17 +3669,6 @@ article.teacher-subject:hover { border-color: var(--line); }
   width: 100%;
 }
 @media (max-width: 650px) {
-  .revisions-toggle-row {
-    margin-bottom: 16px;
-    gap: 8px;
-  }
-  .revisions-toggle-row > span {
-    font-size: 12px;
-    gap: 6px;
-  }
-  .revisions-toggle-row > span > .icon {
-    display: none;
-  }
   .revisions-panel {
     padding: 17px 15px;
   }
@@ -3400,19 +3698,10 @@ article.teacher-subject:hover { border-color: var(--line); }
 :root[data-theme="night"] .day-tabs button.active strong {
   color: #d4c9e7;
 }
-.route-schedule .content-layout {
-  grid-template-columns: minmax(0, 1fr);
-}
-.route-schedule .rail {
-  display: grid;
-  grid-template-columns: minmax(220px, 320px) minmax(240px, 1fr);
-  gap: 20px;
-}
-.route-schedule .rail .freshness { grid-column: 1 / -1; }
-@media (min-width: 1800px) {
-  .route-schedule .content-layout { grid-template-columns: minmax(0, 1fr) 300px; }
-  .route-schedule .rail { grid-template-columns: minmax(0, 1fr); }
-  .route-schedule .rail .freshness { grid-column: auto; }
+/* Ночной фон выбранной вкладки почти сливается с соседними — выбор держит
+   светлая рамка. */
+:root[data-theme="night"] .day-tabs button.active {
+  border-color: var(--accent);
 }
 
 .day-contents { display: grid; gap: 8px; }
@@ -3440,7 +3729,7 @@ article.teacher-subject:hover { border-color: var(--line); }
 .day-time small { display: block; font-size: .7rem; color: var(--muted); }
 .day-list .lesson-title { margin-top: 0; }
 .mobile-subgroup { display: none; }
-.home-group { flex-basis: 100%; justify-content: center; }
+.home-group { justify-content: center; }
 .picker-quick { display: grid; gap: 12px; margin-bottom: 20px; }
 .picker-quick:empty { display: none; }
 .picker-subgroup { display: grid; gap: 8px; font-size: .875rem; }
@@ -3450,12 +3739,26 @@ article.teacher-subject:hover { border-color: var(--line); }
 .picker-filters #department { flex-basis: 250px; }
 .group-controls .home-group { font-size: .8rem; padding: 6px; min-height: 36px; }
 .comparison-controls + .notice { margin-top: 12px; }
-.route-compare .toolbar { align-items: end; }
-.route-compare .date-controls { flex: 0 0 100%; }
+.route-compare .toolbar { align-items: center; }
+.route-compare .date-controls { flex: 0 1 auto; }
 .comparison-filter { max-width: 100%; }
 .comparison-filter select { min-width: 0; max-width: 100%; }
-.comparison-past { margin-top: 24px; }
-.comparison-past > summary { cursor: pointer; padding: 14px; background: var(--surface); border-radius: 10px; }
+.comparison-past-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 11px 14px;
+  margin-bottom: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+.comparison-past { margin-top: 18px; }
+.comparison-past > summary { cursor: pointer; padding: 12px 14px; background: var(--surface); border-radius: 10px; }
 .proximity-card.compact .proximity-pair { grid-template-columns: 1fr; }
 .proximity-card.compact .proximity-lesson { padding: 8px 0; }
 .subject-empty { padding: 12px 0; font-size: .875rem; color: var(--muted); }
@@ -3469,23 +3772,19 @@ article.teacher-subject:hover { border-color: var(--line); }
 .teacher-card-context { color: var(--muted); font-size: .75rem; }
 
 @media (max-width: 650px) {
-  .route-schedule .topbar { min-height: 58px; }
-  .route-schedule .page-heading:has(.group-controls) { margin: 12px 0 8px; }
-  .route-schedule .page-heading:has(.group-controls) > div:first-child {
-    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
-  }
-  .group-controls { display: grid; grid-template-columns: minmax(0, 1fr) 44px; gap: 8px; }
+  /* Значки на полке группы — квадраты в её рост. Колонка в 44 пикселя при
+     кнопке в 52 выталкивала звёздочку за правый край экрана. */
+  .group-controls { display: grid; grid-template-columns: minmax(0, 1fr) 48px; gap: 8px; }
+  .group-controls.with-history { grid-template-columns: minmax(0, 1fr) 48px 48px; }
+  .group-controls > .icon-button { width: 48px; }
   .group-controls .group-switch { width: 100%; padding: 8px 10px; min-height: 48px; }
   .group-controls .group-switch > span:nth-child(2) { min-width: 0; flex: 1; }
   .group-controls .group-switch small { display: none; }
   .group-controls .group-switch strong { font-size: .95rem; }
-  .group-controls .group-switch .mobile-subgroup { display: block; font-size: .75rem; color: var(--muted); line-height: 1.4; }
+  .group-controls .group-switch .mobile-subgroup { display: block; font-size: .75rem; color: var(--muted); line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .group-controls > .subgroup-field { display: none; }
-  .group-controls > .icon-button { min-width: 44px; min-height: 44px; padding: 10px; }
+  .group-controls > .icon-button { min-width: 0; min-height: 48px; padding: 10px; }
   .group-controls > .home-group { grid-column: 1 / -1; }
-  .route-schedule .revisions-toggle-row { padding: 8px 0; margin: 0 0 12px; min-height: 44px; }
-  .revisions-toggle-row > span { font-size: .75rem; }
-  .revisions-toggle-row > span small { display: none; }
   .route-schedule .summary-row { margin: 0 0 14px; }
   .route-schedule .focus-card { padding: 12px 14px; min-height: 0; }
   .focus-card .card-top { margin-bottom: 6px; }
@@ -3500,16 +3799,26 @@ article.teacher-subject:hover { border-color: var(--line); }
   .route-compare .toolbar .comparison-filter { flex: 1 1 130px; }
   .route-compare .comparison-filter select { width: 100%; }
   .day-tabs { gap: 4px; overflow-x: visible; margin-bottom: 12px; }
-  .day-tabs button { flex: 1 1 0; min-width: 0; padding: 7px 2px; min-height: 48px; font-size: .8rem; }
+  .day-tabs button { flex: 1 1 0; min-width: 0; padding: 5px 2px; min-height: 44px; font-size: .8rem; line-height: 1.4; }
+  .day-list { gap: 10px; }
   .day-row { grid-template-columns: 48px minmax(0, 1fr); gap: 9px; }
-  .day-list .lesson { min-height: 0; padding: 12px; }
-  .day-list .lesson-title { font-size: 1rem; margin-bottom: 7px; }
-  .day-list .lesson-meta { font-size: .8rem; line-height: 1.45; }
-  .day-list .lesson-type { font-size: .7rem; margin-top: 6px; }
-  .route-schedule .rail { grid-template-columns: minmax(0, 1fr); }
-  .route-schedule .rail .freshness { grid-column: auto; }
+  .day-time { padding-top: 11px; line-height: 1.5; white-space: nowrap; }
+  /* «10:05 AM» не помещался в 48 пикселей и ломался на две строки. */
+  .time-12 .day-row { grid-template-columns: 62px minmax(0, 1fr); }
+  .time-12 .day-time { font-size: .75rem; }
+  /* Свободный слот — тонкий разделитель на всю ширину: время в нём уже есть,
+     повторять его в колонке слева значило растянуть пустоту на три строки. */
+  .day-row.is-free { grid-template-columns: minmax(0, 1fr); }
+  .day-row.is-free .day-time { display: none; }
+  .day-row .slot-free { min-height: 34px; padding: 5px 10px; }
+  .day-list .lesson { min-height: 0; padding: 10px 12px; }
+  .day-list .lesson-title { font-size: 1rem; margin-bottom: 5px; }
+  /* Аудитория и преподаватель — одной строкой: на карточке их читают вместе. */
+  .day-list .lesson-meta { display: inline; font-size: .8rem; line-height: 1.45; }
+  .day-list .lesson-meta + .lesson-meta::before { content: " · "; }
+  .day-list .lesson-type { display: table; font-size: .7rem; margin-top: 7px; padding: 2px 6px; }
   .comparison-modes { gap: 6px; }
-  .comparison-modes button { padding: 10px 12px; }
+  .comparison-modes button { padding: 9px 6px; }
   .comparison-modes button small { display: none; }
   .comparison-explanation { font-size: .75rem; }
   .subject-coverage { padding: 12px; }
@@ -3525,12 +3834,12 @@ article.teacher-subject:hover { border-color: var(--line); }
 .timeline-axis span:last-child { transform: translateX(-100%); }
 
 @media (max-width: 650px) {
-  .session-banner { padding: 12px; margin: 0 0 12px; gap: 8px; }
-  .session-banner h2 { font-size: .9rem; }
-  .session-banner p { font-size: .8rem; line-height: 1.4; }
-  .session-banner .change-counts { display: none; }
-  .session-banner > .inline-actions { margin-left: auto; }
-  .session-banner .button { padding: 7px 10px; min-height: 36px; font-size: .8rem; }
+  /* На телефоне вид испытания уступает место дате: цвет полосы и счётчик
+     справа и так говорят, что это сессия. */
+  .session-banner { padding: 9px 12px; margin: 0 0 12px; gap: 10px; font-size: .8rem; }
+  .session-banner .session-mark { display: none; }
+  .session-text strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .session-text > span { white-space: normal; }
 }
 
 /* Startup failure details must remain readable on a phone without widening it. */
@@ -3561,9 +3870,11 @@ article.teacher-subject:hover { border-color: var(--line); }
 .my-day-details ul { display: flex; flex-wrap: wrap; gap: 8px 20px; list-style: none; padding: 8px 0 0; margin: 0; }
 .my-day-details li { display: flex; gap: 7px; align-items: center; color: var(--muted); }
 .day-tabs button { position: relative; }
-.day-tabs button.today { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); }
-.day-tabs button.today .today-label { display: block; font-size: .62rem; line-height: 1.35; font-weight: 650; }
-.day-tabs button.today.active { box-shadow: inset 0 0 0 2px var(--accent-text); border-color: var(--accent); }
+/* «Сегодня» — только подсказка: тонкая подпись без рамки. Главный акцент
+   вкладок — выбранный день; когда сегодняшний не выбран, он не должен
+   перетягивать взгляд с того, что человек сейчас читает. */
+.day-tabs button.today .today-label { display: block; font-size: .62rem; line-height: 1.35; font-weight: 500; color: var(--muted); }
+.day-tabs button.today.active .today-label { color: inherit; }
 @media (max-width: 600px) {
   .my-day { padding: 13px 14px; margin-bottom: 14px; border-radius: 14px; }
   .my-day-top { font-size: .7rem; gap: 6px; }
@@ -3606,16 +3917,688 @@ article.teacher-subject:hover { border-color: var(--line); }
   .my-day-layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .my-day-agenda { border-left: 0; border-top: 1px solid var(--line); padding: 14px 0 0; }
 }
-@media (max-width: 650px) {
-  /* The full agenda is one tap away; keep the mobile schedule above the fold. */
-  .my-day-agenda { display: none; }
-  .my-day-agenda.is-today { display: block; }
-  .my-day-agenda.is-today .my-day-lessons > li:not(:first-child),
-  .my-day-agenda.is-today .my-day-agenda-heading > span,
-  .my-day-agenda.is-today .my-day-more { display: none; }
-  .my-day-layout { display: block; }
-  .my-day-top { flex-wrap: wrap; }
+/* Телефонный «Мой день» (разметка myDayCompact): две строки в свёрнутом виде,
+   всё остальное — по нажатию. Сетка дня должна начинаться на первом экране. */
+.my-day.compact { padding: 0; margin-bottom: 12px; border-left-width: 3px; border-radius: 12px; }
+.my-day-toggle {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 5px 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 12px;
+  background: none;
+  border: 0;
+  border-radius: inherit;
+  color: var(--text);
+  text-align: left;
+}
+.my-day-headline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
+.my-day-headline strong { font-size: 1rem; font-weight: 700; letter-spacing: -.02em; }
+.my-day-headline span { color: var(--muted); font-size: .75rem; }
+.my-day-toggle > .icon { grid-column: 2; grid-row: 1 / span 2; color: var(--muted); transition: transform .15s; }
+.my-day-toggle[aria-expanded="true"] > .icon { transform: rotate(180deg); }
+.my-day-peek { grid-column: 1; display: flex; align-items: center; gap: 8px; min-width: 0; font-size: .8rem; line-height: 1.35; }
+.my-day-peek::before { content: ""; flex-shrink: 0; align-self: stretch; width: 3px; border-radius: 2px; background: var(--green-text); }
+.my-day-peek.lecture::before { background: var(--purple-text); }
+.my-day-peek.practice::before { background: var(--blue-text); }
+.my-day-peek.lab::before { background: var(--peach-text); }
+.my-day-peek > b { flex-shrink: 0; font-weight: 650; font-variant-numeric: tabular-nums; }
+.my-day-peek > b.my-day-status { padding: 1px 6px; }
+.my-day-peek > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.my-day-peek > small { flex-shrink: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: .75rem; }
+/* Раскрытая карточка показывает ту же пару в плане — строка-анонс лишняя. */
+.my-day.open .my-day-peek { display: none; }
+.my-day.compact > .my-day-note { margin: -2px 0 0; padding: 0 12px 9px; }
+.my-day-body { padding: 2px 12px 12px; border-top: 1px solid var(--line); }
+.my-day-body[hidden] { display: none; }
+.my-day-body .my-day-kinds { margin-top: 9px; }
+.my-day-windows { display: grid; gap: 4px; list-style: none; padding: 0; margin: 7px 0 0; font-size: .75rem; color: var(--muted); }
+.my-day-windows li { display: flex; align-items: center; gap: 7px; }
+.my-day-body .my-day-agenda { margin-top: 12px; }
+.my-day-body .my-day-lesson { min-height: 48px; gap: 10px; padding: 7px 10px; }
+.my-day-body .my-day-time { flex-basis: 54px; font-size: .8rem; }
+.my-day-body .my-day-open { margin-top: 10px; min-height: 40px; padding: 7px 10px; font-size: .75rem; }
+.time-12 .my-day-body .my-day-time { flex-basis: 66px; }
+/* На широком экране свёрнутая карточка — одна строка: итог дня, следующая
+   пара и стрелка раскрытия. */
+@media (min-width: 651px) {
+  .my-day.compact { margin-bottom: 16px; }
+  .my-day.compact .my-day-toggle { grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px 20px; padding: 12px 16px; }
+  .my-day.compact .my-day-headline strong { font-size: 1.05rem; }
+  .my-day.compact .my-day-headline span { font-size: .8rem; }
+  .my-day.compact .my-day-peek { grid-column: 2; font-size: .85rem; }
+  .my-day.compact .my-day-toggle > .icon { grid-column: 3; grid-row: 1; }
+  .my-day.compact > .my-day-note { padding: 0 16px 10px; }
+  .my-day.compact .my-day-body { padding: 2px 16px 14px; }
 }
 @media print {
   .my-day { display: none; }
+}
+/* Личные заметки к парам. На карточке — одна строка-напоминание, полный
+   текст открывается в карточке пары. */
+.lesson .lesson-note {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 9px;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--text);
+  min-width: 0;
+}
+.lesson .lesson-note > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lesson .lesson-note .icon,
+.orphan-notes .icon,
+.note-editor h3 .icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+.orphan-notes {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  margin-top: 9px;
+  padding: 8px 10px;
+  border: 1px dashed var(--line);
+  border-radius: 11px;
+  background: none;
+  color: var(--muted);
+  font-size: 0.75rem;
+  text-align: left;
+}
+.orphan-notes:hover { color: var(--text); border-color: var(--muted); }
+.note-editor { display: grid; gap: 10px; margin: 0 0 8px; padding-top: 18px; border-top: 1px solid var(--line); }
+.note-editor h3 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 0.95rem; }
+.note-editor textarea {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 96px;
+  resize: vertical;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.925rem;
+  line-height: 1.5;
+}
+.note-editor textarea:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
+.note-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.note-foot .inline-actions { margin: 0; }
+.orphan-note { display: grid; gap: 6px; justify-items: start; padding: 14px 0; border-top: 1px solid var(--line); }
+.note-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* «Неделя · День» сжимается до «Н · Д», когда иначе переключатель уехал бы
+   под даты отдельной строкой. Решает ширина самой строки, а не экрана: её
+   съедают кнопка «Сегодня» и диапазон через границу месяца («28 сент. –
+   4 окт.»), поэтому пороги — на каждый случай свой. */
+.toolbar { container: toolbar / inline-size; }
+.segmented .seg-short { display: none; }
+/* Одна буква — всё равно кнопка под палец. */
+.toolbar .segmented button { min-width: 40px; }
+.date-title .range-short { display: none; }
+@container toolbar (max-width: 290px) {
+  .segmented .seg-long { display: none; }
+  .segmented .seg-short { display: inline; }
+  .date-controls .icon-button,
+  .date-controls .today-button { min-width: 34px; }
+  .toolbar .segmented button { min-width: 36px; }
+}
+@container toolbar (max-width: 335px) {
+  .date-controls:is(:has(.today-button), :has(.date-title.wide)) + .segmented .seg-long { display: none; }
+  .date-controls:is(:has(.today-button), :has(.date-title.wide)) + .segmented .seg-short { display: inline; }
+  /* Полная запись остаётся для экранного диктора, глазу — цифры. */
+  .date-title .range-long { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .date-title .range-short { display: inline; }
+}
+@container toolbar (max-width: 380px) {
+  .date-controls:has(.today-button):has(.date-title.wide) + .segmented .seg-long { display: none; }
+  .date-controls:has(.today-button):has(.date-title.wide) + .segmented .seg-short { display: inline; }
+}
+
+/* Заголовок открытого дня в виде «День»: дата словами и итог дня. */
+.day-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 14px;
+  margin: 0 0 14px;
+}
+.day-summary h2 {
+  font-size: 1.15rem;
+  letter-spacing: -0.02em;
+}
+.day-summary p {
+  color: var(--muted);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+/* «Встретимся»: день, когда у обеих групп нет пар, — одна строка с кнопкой. */
+.meet-day.idle {
+  padding-block: 16px;
+}
+.meet-day.idle .meet-day-heading {
+  margin-bottom: 12px;
+}
+.meet-day.idle .meeting-slots {
+  margin-top: 0;
+}
+/* Выбор группы: текущая группа — подгруппа и «Сделать моей» одной строкой. */
+.picker-current {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+.picker-current .picker-subgroup {
+  flex: 1 1 220px;
+}
+.picker-current .make-home {
+  min-height: 44px;
+}
+.picker-chips {
+  display: grid;
+  gap: 8px;
+}
+/* В тёмной теме выбранный день — приглушённая зелень, а не салатовая
+   плашка, самая яркая точка экрана. */
+:root[data-theme="dark"] .day-tabs button.active {
+  background: var(--green);
+  color: var(--green-text);
+  border-color: color-mix(in srgb, var(--green-text) 45%, transparent);
+}
+:root[data-theme="dark"] .day-tabs button.active strong {
+  color: var(--text);
+}
+/* На телефоне диалоги — листы снизу: до кнопок дотягивается большой палец,
+   а клавиатура не прячет поле поиска за краем. */
+@media (max-width: 650px) {
+  #picker,
+  #detail {
+    width: 100%;
+    max-width: 100%;
+    max-height: 90dvh;
+    margin: auto 0 0;
+    padding: 20px 18px calc(20px + env(safe-area-inset-bottom));
+    border-width: 1px 0 0;
+    border-radius: 24px 24px 0 0;
+  }
+  #picker[open],
+  #detail[open] {
+    animation: sheet-in 0.22s ease-out;
+  }
+  .dialog-head {
+    margin-bottom: 14px;
+  }
+}
+@keyframes sheet-in {
+  from {
+    transform: translateY(32px);
+    opacity: 0.4;
+  }
+}
+
+/* ── карточка пары: иерархия для быстрого взгляда и состояние во времени ─── */
+.lesson {
+  transition:
+    transform 0.15s,
+    border-color 0.15s,
+    opacity 0.15s;
+}
+.lesson.past {
+  opacity: 0.62;
+}
+.lesson.past:hover,
+.lesson.past:focus-visible {
+  opacity: 1;
+}
+.lesson-now-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  margin-top: 6px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--now) 16%, var(--surface));
+  color: var(--now);
+  font-size: 0.7rem;
+  font-weight: 680;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lesson-now-badge .dot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  background: var(--now);
+}
+.lesson.now .lesson-title {
+  margin-top: 6px;
+}
+.lesson.with-time-rail > .lesson-now-badge {
+  margin-top: 0;
+  margin-bottom: 6px;
+}
+.lesson-details {
+  display: grid;
+  gap: 3px;
+}
+.lesson-place {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: break-word;
+  hyphens: auto;
+}
+.lesson-place > span {
+  min-width: 0;
+}
+.lesson-place .icon {
+  width: 12px;
+  height: 12px;
+  color: currentColor;
+  opacity: 0.72;
+  align-self: flex-start;
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+.lesson-place.is-missing {
+  color: inherit;
+  font-weight: 450;
+  opacity: 0.8;
+}
+.lesson-place.is-online {
+  color: var(--green-text);
+}
+.lesson-staff {
+  display: block;
+  font-size: 0.73rem;
+  line-height: 1.4;
+  opacity: 0.84;
+  overflow-wrap: break-word;
+  hyphens: auto;
+}
+.lesson-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 7px;
+}
+.lesson-tags .lesson-type {
+  margin-top: 0;
+  font-size: 0.7rem;
+  font-weight: 500;
+  padding: 2px 6px;
+}
+.lesson-subgroup,
+.lesson-flag {
+  display: inline-block;
+  font-size: 0.7rem;
+  line-height: 1.35;
+  padding: 2px 6px;
+  border-radius: 5px;
+}
+.lesson-subgroup {
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  color: var(--text);
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  font-weight: 600;
+}
+.lesson-flag {
+  background: var(--lesson-tag-bg);
+  color: inherit;
+  font-weight: 500;
+}
+.lesson .lesson-note {
+  padding-top: 6px;
+  border-top: 1px dashed color-mix(in srgb, currentColor 22%, transparent);
+}
+.week-grid.compact .day-heading {
+  padding: 10px 9px 12px;
+}
+.week-grid.compact .lesson .lesson-title {
+  margin: 7px 0 6px;
+  font-weight: 640;
+}
+.week-grid.compact .lesson-tags {
+  margin-top: 6px;
+}
+/* В виде «День» аудитория и преподаватель идут одной компактной строкой,
+   при этом аудитория читается первой без лишней высоты карточки. */
+.day-list .lesson-details {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 12px;
+}
+.day-list .lesson-place {
+  font-size: 0.875rem;
+}
+.day-list .lesson-place .icon {
+  width: 14px;
+  height: 14px;
+}
+.day-list .lesson-staff {
+  font-size: 0.825rem;
+}
+.day-list .lesson-tags {
+  margin-top: 8px;
+}
+@media (max-width: 650px) {
+  .day-list .lesson-details {
+    gap: 2px 10px;
+  }
+  .day-list .lesson-place {
+    font-size: 0.85rem;
+  }
+  .day-list .lesson-staff {
+    font-size: 0.78rem;
+  }
+  .day-list .lesson-tags {
+    margin-top: 6px;
+  }
+}
+
+/* ── живой статус дня (вид «День») и компактная сводка соседних недель ──── */
+.day-live {
+  display: flex;
+  align-items: center;
+  gap: 8px 10px;
+  width: 100%;
+  min-height: 44px;
+  margin: 0 0 12px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--green-text);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  font-size: 0.85rem;
+  transition: background 0.15s, border-color 0.15s;
+}
+.day-live.lecture { border-left-color: var(--purple-text); }
+.day-live.practice { border-left-color: var(--blue-text); }
+.day-live.lab { border-left-color: var(--peach-text); }
+.day-live.session { border-left-color: var(--session-text); }
+.day-live.is-now {
+  border-left-color: var(--now);
+  border-color: color-mix(in srgb, var(--now) 35%, var(--line));
+}
+.day-live:hover {
+  background: var(--hover);
+}
+.day-live-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  padding: 3px 8px;
+  border-radius: 7px;
+  background: var(--green);
+  color: var(--green-text);
+  font-size: 0.75rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.day-live.is-now .day-live-status {
+  background: color-mix(in srgb, var(--now) 14%, var(--surface));
+  color: var(--now);
+}
+.day-live-status .dot {
+  width: 6px;
+  height: 6px;
+  background: var(--now);
+}
+.day-live-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 620;
+}
+.day-live-place {
+  flex-shrink: 0;
+  max-width: 34%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 550;
+}
+.day-live > .icon {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+@media (max-width: 650px) {
+  .day-live {
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    padding: 8px 11px;
+    font-size: 0.82rem;
+  }
+  .day-live-place {
+    max-width: 100%;
+    font-size: 0.75rem;
+  }
+  .day-live > .icon {
+    display: none;
+  }
+}
+
+.my-day-toggle:hover {
+  background: var(--hover);
+}
+.my-day-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--now);
+  background: color-mix(in srgb, var(--now) 14%, var(--surface));
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.my-day-status .dot {
+  width: 6px;
+  height: 6px;
+  background: var(--now);
+}
+.my-day-soon {
+  color: var(--green-text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.my-day-lesson .my-day-soon {
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: var(--green);
+}
+
+.week-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 18px;
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.week-summary-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  min-width: 0;
+}
+.week-summary-main strong {
+  font-size: 0.95rem;
+  font-weight: 680;
+  letter-spacing: -0.02em;
+}
+.week-summary-main span {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.week-summary-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 55%;
+  padding: 5px 8px;
+  margin: -5px -6px -5px 0;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--text);
+  font-size: 0.825rem;
+  text-align: left;
+}
+.week-summary-lead::before {
+  content: "";
+  align-self: stretch;
+  width: 3px;
+  border-radius: 2px;
+  flex-shrink: 0;
+  background: var(--green-text);
+}
+.week-summary-lead.lecture::before { background: var(--purple-text); }
+.week-summary-lead.practice::before { background: var(--blue-text); }
+.week-summary-lead.lab::before { background: var(--peach-text); }
+.week-summary-lead.session::before { background: var(--session-text); }
+.week-summary-lead:hover {
+  background: var(--hover);
+}
+.week-summary-lead b {
+  flex-shrink: 0;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.week-summary-lead span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 580;
+}
+.week-summary-lead small {
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+.week-summary-lead > .icon {
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.week-summary-note {
+  font-size: 0.8rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+@media (max-width: 650px) {
+  .week-summary {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding: 9px 12px;
+    margin-bottom: 12px;
+  }
+  .week-summary-main strong {
+    font-size: 0.9rem;
+  }
+  .week-summary-main span {
+    font-size: 0.75rem;
+  }
+  .week-summary-lead {
+    max-width: 100%;
+    margin: 0;
+    padding: 4px 0 0;
+    font-size: 0.8rem;
+  }
+  .week-summary-lead > .icon {
+    margin-left: auto;
+  }
+}
+
+/* ── вкладки дней: ровное выравнивание, hover и индикатор наличия пар ───── */
+.day-tabs button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  padding-bottom: 11px;
+  transition: background 0.12s, opacity 0.12s;
+}
+.day-tabs button:not(.active):hover {
+  background: var(--hover);
+}
+.day-tabs button[data-lessons="0"]:not(.active) {
+  opacity: 0.54;
+}
+.day-tabs button:not([data-lessons="0"])::after {
+  content: "";
+  position: absolute;
+  bottom: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.48;
+}
+.day-tabs button.active:not([data-lessons="0"])::after {
+  opacity: 0.75;
+}
+@media (max-width: 650px) {
+  .day-tabs button {
+    padding-bottom: 10px;
+  }
+}
+
+:root[data-theme="night"] .week-summary,
+:root[data-theme="night"] .day-live {
+  box-shadow: 0 4px 16px #070b1616;
+}
+:root[data-theme="night"] .lesson-subgroup {
+  background: #10132255;
+  border-color: #c1b5df38;
+}
+@media print {
+  .lesson.past,
+  .subject-lesson.past {
+    opacity: 1 !important;
+  }
+  .day-live,
+  .week-summary {
+    display: none;
+  }
 }

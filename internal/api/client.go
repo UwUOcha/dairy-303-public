@@ -120,6 +120,15 @@ func (c *Client) SearchGroups(ctx context.Context, query string, limit int) (Gro
 	return out, err
 }
 
+// FindTeachers ищет преподавателей по имени — фамилии с инициалами или
+// полным именем.
+func (c *Client) FindTeachers(ctx context.Context, query string, limit int) ([]store.Teacher, error) {
+	q := url.Values{"q": {query}, "limit": {strconv.Itoa(limit)}}
+	var out TeachersResponse
+	err := c.get(ctx, PathTeacherFind, q, &out)
+	return out.Teachers, err
+}
+
 // Departments отдаёт подразделения вуза.
 func (c *Client) Departments(ctx context.Context) ([]store.Department, error) {
 	var out DepartmentsResponse
@@ -164,8 +173,8 @@ func (c *Client) GroupTwins(ctx context.Context, groupID int64) ([]store.Twin, e
 }
 
 // Day отдаёт расписание дня. Пустая дата означает «сегодня».
-func (c *Client) Day(ctx context.Context, groupID, subgroupID int64, date string) (DayResponse, error) {
-	q := idParams(map[string]int64{"group": groupID, "subgroup": subgroupID})
+func (c *Client) Day(ctx context.Context, sc Scope, date string) (DayResponse, error) {
+	q := sc.query()
 	if date != "" {
 		q.Set("date", date)
 	}
@@ -175,8 +184,8 @@ func (c *Client) Day(ctx context.Context, groupID, subgroupID int64, date string
 }
 
 // Week отдаёт расписание недели. Пустая дата означает текущую неделю.
-func (c *Client) Week(ctx context.Context, groupID, subgroupID int64, monday string) (WeekResponse, error) {
-	q := idParams(map[string]int64{"group": groupID, "subgroup": subgroupID})
+func (c *Client) Week(ctx context.Context, sc Scope, monday string) (WeekResponse, error) {
+	q := sc.query()
 	if monday != "" {
 		q.Set("monday", monday)
 	}
@@ -185,12 +194,11 @@ func (c *Client) Week(ctx context.Context, groupID, subgroupID int64, monday str
 	return out, err
 }
 
-// Now отвечает, что идёт сейчас и что дальше, в часовом поясе пользователя.
-// Время ответа и занятий — в поясе вуза; tzOffset сохранён для совместимости вызовов.
-func (c *Client) Now(ctx context.Context, groupID, subgroupID int64, tzOffset int) (NowResponse, error) {
-	q := idParams(map[string]int64{"group": groupID, "subgroup": subgroupID, "tz": int64(tzOffset)})
+// Now отвечает, что идёт сейчас и что дальше. Время ответа и занятий — в
+// поясе вуза: «сейчас» у всех одно, личного пояса оно не знает.
+func (c *Client) Now(ctx context.Context, sc Scope) (NowResponse, error) {
 	var out NowResponse
-	err := c.get(ctx, PathNow, q, &out)
+	err := c.get(ctx, PathNow, sc.query(), &out)
 	return out, err
 }
 
@@ -374,9 +382,9 @@ func (c *Client) ReportBot(ctx context.Context, rep BotReport) error {
 	return c.post(ctx, PathStatsBot, rep, nil)
 }
 
-func (c *Client) NextLesson(ctx context.Context, group, subgroup int64) (NextLessonResponse, error) {
+func (c *Client) NextLesson(ctx context.Context, sc Scope) (NextLessonResponse, error) {
 	var out NextLessonResponse
-	err := c.get(ctx, PathNextLesson, idParams(map[string]int64{"group": group, "subgroup": subgroup}), &out)
+	err := c.get(ctx, PathNextLesson, sc.query(), &out)
 	return out, err
 }
 
@@ -387,9 +395,9 @@ func (c *Client) ChangeSummary(ctx context.Context, req ChangeSummaryRequest) (C
 }
 
 // NextStudyDay finds the first day with lessons starting tomorrow in university time.
-func (c *Client) NextStudyDay(ctx context.Context, group, subgroup int64) (NextLessonResponse, error) {
+func (c *Client) NextStudyDay(ctx context.Context, sc Scope) (NextLessonResponse, error) {
 	var out NextLessonResponse
-	params := idParams(map[string]int64{"group": group, "subgroup": subgroup})
+	params := sc.query()
 	params.Set("from", "tomorrow")
 	err := c.get(ctx, PathNextLesson, params, &out)
 	return out, err

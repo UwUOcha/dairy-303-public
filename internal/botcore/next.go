@@ -2,21 +2,22 @@ package botcore
 
 import (
 	"context"
-	"strconv"
 	"strings"
 
 	"github.com/UwUOcha/dairy-303-public/internal/api"
 	"github.com/UwUOcha/dairy-303-public/internal/schedule"
 )
 
-func (b *Bot) showNextLesson(ctx context.Context, user api.UserResponse, guest int64) ([]Reply, error) {
-	group, sub, asGuest := target(user, guest)
-	if group == 0 {
-		return requireGroup(user), nil
+func (b *Bot) showNextLesson(ctx context.Context, user api.UserResponse, v View) ([]Reply, error) {
+	sc, asGuest := target(user, v)
+	if asGuest.own() {
+		if r := requireGroup(user); r != nil {
+			return r, nil
+		}
 	}
-	r, err := b.api.NextLesson(ctx, group, sub)
+	r, err := b.api.NextLesson(ctx, sc)
 	if err != nil {
-		return b.unavailable(err), nil
+		return b.viewFailed(err, asGuest, user), nil
 	}
 	var text strings.Builder
 	text.WriteString(guestPrefix(asGuest) + "<b>⏭ Когда следующая пара?</b>\n<i>" + esc(groupLine(r.Context)) + "</i>\n\n")
@@ -30,7 +31,7 @@ func (b *Bot) showNextLesson(ctx context.Context, user api.UserResponse, guest i
 		text.WriteString("<b>" + esc(dateHeader(r.Day.Date, r.Today)) + "</b>\n\n")
 		it := *r.Lesson
 		it.GapBefore = 0
-		writeItems(&text, []schedule.Item{it}, sub)
+		writeItems(&text, []schedule.Item{it}, r.Context)
 		rows = append(rows, []Button{{Label: "📅 Открыть день", Data: cbView(cbDay, r.Day.Date, asGuest)}})
 	} else {
 		if r.Missing || r.Stale {
@@ -42,8 +43,8 @@ func (b *Bot) showNextLesson(ctx context.Context, user api.UserResponse, guest i
 	text.WriteString("\nПоиск: " + esc(dateHeader(r.From, r.Today)) + " — " + esc(dateHeader(r.To, r.Today)) + ".")
 	writeFreshness(&text, r.Freshness)
 	data := cbNextLesson
-	if asGuest != 0 {
-		data = cb(cbNextLesson, strconv.FormatInt(asGuest, 10))
+	if !asGuest.own() {
+		data = cb(cbNextLesson, asGuest.arg())
 	}
 	rows = append(rows, []Button{{Label: "🔄 Проверить снова", Data: data}, {Label: MenuToday, Data: cbView(cbDay, todayArg, asGuest)}})
 	return []Reply{{Text: text.String(), Keyboard: &Keyboard{Rows: rows}, Edit: true, Menu: menuFor(user)}}, nil
@@ -60,7 +61,7 @@ func formatNextStudyDay(r api.NextLessonResponse, user api.UserResponse) Reply {
 			prefix = "Завтра занятий нет. Ближайший учебный день:\n\n"
 		}
 		reply.Text = prefix + FormatDay(day)
-		reply.Keyboard = DayKeyboard(day, 0)
+		reply.Keyboard = DayKeyboard(day, View{})
 		return reply
 	}
 	var text strings.Builder
@@ -73,6 +74,6 @@ func formatNextStudyDay(r api.NextLessonResponse, user api.UserResponse) Reply {
 	text.WriteString("\nПоиск: " + esc(dateHeader(r.From, r.Today)) + " — " + esc(dateHeader(r.To, r.Today)) + ".")
 	writeFreshness(&text, r.Freshness)
 	reply.Text = text.String()
-	reply.Keyboard = &Keyboard{Rows: [][]Button{{{Label: MenuToday, Data: cbView(cbDay, todayArg, 0)}, {Label: MenuWeek, Data: cbView(cbWeek, r.Today, 0)}}}}
+	reply.Keyboard = &Keyboard{Rows: [][]Button{{{Label: MenuToday, Data: cbView(cbDay, todayArg, View{})}, {Label: MenuWeek, Data: cbView(cbWeek, r.Today, View{})}}}}
 	return reply
 }

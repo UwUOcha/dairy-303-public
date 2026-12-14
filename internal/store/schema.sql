@@ -144,6 +144,11 @@ CREATE TABLE users (
   ext_id      TEXT    NOT NULL,
   group_id    INTEGER NOT NULL DEFAULT 0,
   subgroup_id INTEGER NOT NULL DEFAULT 0,
+  -- Преподаватель (staff.id), чьё расписание человек выбрал своим вместо
+  -- группы. Взаимоисключающе с group_id: у преподавателя группа нулевая.
+  -- Внешнего ключа нет, как и у group_id: слияние карточек оставляет старый
+  -- id в staff_aliases, и запросы разрешают его через псевдоним.
+  teacher_id  INTEGER NOT NULL DEFAULT 0,
   tz_offset   INTEGER NOT NULL DEFAULT 0,
   tz_name TEXT NOT NULL DEFAULT '',
   -- Уведомления. Главный выключатель отдельно от каждой рассылки: раньше его
@@ -191,6 +196,27 @@ CREATE TABLE users (
   PRIMARY KEY (platform, ext_id)
 );
 CREATE INDEX idx_users_group  ON users(group_id);   -- «горячие» группы для синка
+
+-- Расписание преподавателя за месяц в том виде, в каком его видели последний
+-- раз: «до» для новостей о правках привязанным к нему (см. teacher_changes.go).
+CREATE TABLE IF NOT EXISTS teacher_baselines (
+  teacher_id   INTEGER NOT NULL,
+  year         INTEGER NOT NULL,
+  month        INTEGER NOT NULL,
+  lessons_json TEXT    NOT NULL,
+  PRIMARY KEY (teacher_id, year, month)
+);
+
+-- Расписание привязанного преподавателя целиком из источника, если адаптер
+-- это умеет: читается вместо сборки из групп (см. teacher_feeds.go).
+CREATE TABLE IF NOT EXISTS teacher_feeds (
+  teacher_id   INTEGER NOT NULL,
+  year         INTEGER NOT NULL,
+  month        INTEGER NOT NULL,
+  lessons_json TEXT    NOT NULL,
+  fetched_at   INTEGER NOT NULL,
+  PRIMARY KEY (teacher_id, year, month)
+);
 CREATE INDEX idx_users_notify ON users(notify_on) WHERE notify_on = 1;
 CREATE INDEX idx_users_probe  ON users(platform, probed_at);
 
@@ -296,6 +322,24 @@ CREATE TABLE IF NOT EXISTS web_allowlist(platform TEXT NOT NULL, ext_id TEXT NOT
 CREATE TABLE IF NOT EXISTS web_challenges(id TEXT PRIMARY KEY, browser TEXT NOT NULL, platform TEXT NOT NULL, ext_id TEXT NOT NULL DEFAULT '', code TEXT NOT NULL DEFAULT '', attempts INTEGER NOT NULL DEFAULT 0, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS web_sessions(id TEXT PRIMARY KEY, token TEXT NOT NULL UNIQUE, platform TEXT NOT NULL, ext_id TEXT NOT NULL, label TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS web_sessions_owner ON web_sessions(platform,ext_id);
+-- Аккаунты, которым вход на сайт закрыт в любом режиме доступа (см. webauth.go).
+CREATE TABLE IF NOT EXISTS web_blocked(platform TEXT NOT NULL, ext_id TEXT NOT NULL, added_at INTEGER NOT NULL, PRIMARY KEY(platform,ext_id));
+-- Браузеры, которыми пользуются сайтом, по дням (см. visits.go).
+CREATE TABLE IF NOT EXISTS web_visitors(visitor TEXT PRIMARY KEY, account TEXT NOT NULL DEFAULT '', last_day TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS web_visitors_last ON web_visitors(last_day);
+CREATE TABLE IF NOT EXISTS web_visits(day TEXT NOT NULL, visitor TEXT NOT NULL, PRIMARY KEY(day, visitor)) WITHOUT ROWID;
+-- Личные заметки к занятиям; видны только автору (см. notes.go).
+CREATE TABLE IF NOT EXISTS notes (
+  platform    TEXT    NOT NULL,
+  ext_id      TEXT    NOT NULL,
+  date        TEXT    NOT NULL,
+  lesson_id   INTEGER NOT NULL,
+  minute_from INTEGER NOT NULL DEFAULT 0,
+  discipline  TEXT    NOT NULL DEFAULT '',
+  text        TEXT    NOT NULL,
+  updated_at  INTEGER NOT NULL,
+  PRIMARY KEY (platform, ext_id, date, lesson_id)
+);
 -- Единственный личный API-ключ администратора; хранится только SHA-256.
 CREATE TABLE bot_api_key (
   singleton INTEGER PRIMARY KEY CHECK(singleton = 1),

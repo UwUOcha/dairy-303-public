@@ -388,11 +388,26 @@ function chartTime(unix) {
 }
 
 function drawNewChart(days) {
-  const host = $('chart-new');
+  drawDayBars($('chart-new'), days, 'Новые пользователи за 30 дней', 'нет данных о новых пользователях',
+    total => num(total) + ' за 30 дней');
+}
+
+/* Сумма по дням у посетителей считала бы человека в каждый его день, поэтому
+   справа — среднее за день, а охват месяца показан цифрой над графиком.
+   Среднее — от первого дня с отметками: дни до запуска счётчика не нули. */
+function drawVisitChart(days) {
+  drawDayBars($('chart-visits'), days, 'Посетители сайта по дням', 'нет данных о посетителях', (total, days) => {
+    const first = days.findIndex(d => d.count > 0);
+    return first < 0 ? 'пока никого' : 'в среднем ' + num(Math.round(total / (days.length - first))) + ' в день';
+  });
+}
+
+/* Столбики по дням за месяц: слева пик, справа summary(сумма, дни). */
+function drawDayBars(host, days, label, empty, summary) {
   const width = widthOf(host);
   if (!width) return;
   if (!days || !days.length) {
-    host.replaceChildren(el('p', 'empty', 'нет данных о новых пользователях'));
+    host.replaceChildren(el('p', 'empty', empty));
     return;
   }
 
@@ -407,7 +422,7 @@ function drawNewChart(days) {
 
   const root = svg('svg', {
     viewBox: '0 0 ' + width + ' ' + H, width: width, height: H,
-    role: 'img', 'aria-label': 'Новые пользователи за 30 дней'
+    role: 'img', 'aria-label': label
   });
 
   days.forEach((d, i) => {
@@ -426,7 +441,7 @@ function drawNewChart(days) {
   root.appendChild(svgText(0, 9, 'пик ' + num(peak) + ' за день', {
     fill: 'var(--muted)', 'font-size': 10
   }));
-  root.appendChild(svgText(width, 9, num(total) + ' за 30 дней', {
+  root.appendChild(svgText(width, 9, summary(total, days), {
     fill: 'var(--muted)', 'font-size': 10, 'text-anchor': 'end'
   }));
   root.appendChild(svgText(0, H - 5, ruDate(days[0].date), {
@@ -460,7 +475,11 @@ function renderFigures(view) {
       kind: 'people',
       value: num(st.users.total),
       label: 'пользователей',
-      note: num(st.users.configured) + ' выбрали группу · ' +
+      // Преподаватели входят в число настроивших: расписание выбрали и они,
+      // просто не группы.
+      note: num(st.users.configured) + (st.users.teachers
+              ? ' настроили, из них ' + num(st.users.teachers) + ' преп. · '
+              : ' выбрали группу · ') +
             num(st.users.active_7d) + ' за неделю',
     },
     {
@@ -493,6 +512,30 @@ function renderFigures(view) {
     box.appendChild(el('div', 'figure__note', c.note));
     return box;
   }));
+}
+
+function renderVisits(view) {
+  const host = $('visit-figures');
+  const v = view.rasp?.stats?.visits;
+  if (!v) {
+    host.replaceChildren(el('p', 'empty', 'Статистика посетителей сайта недоступна.'));
+    $('chart-visits').replaceChildren();
+    return;
+  }
+  const cards = [
+    {value: v.active_3d, label: 'активны за 3 дня', note: 'с выбранной группой · ' + num(v.browsers_3d) + ' ' + plural(v.browsers_3d, 'браузер', 'браузера', 'браузеров')},
+    {value: v.today, label: 'сегодня', note: 'с полуночи по часам вуза'},
+    {value: v.active_7d, label: 'за 7 дней', note: 'разных людей'},
+    {value: v.active_30d, label: 'за 30 дней', note: 'разных людей'},
+  ];
+  host.replaceChildren(...cards.map(c => {
+    const box = el('div', 'figure figure--people');
+    box.appendChild(el('div', 'figure__value', num(c.value)));
+    box.appendChild(el('div', 'figure__label', c.label));
+    box.appendChild(el('div', 'figure__note', c.note));
+    return box;
+  }));
+  drawVisitChart(v.by_day);
 }
 
 function renderWeb(view) {
@@ -584,6 +627,9 @@ function renderReach(view) {
   const u = view.rasp.stats.users;
   const n = u.notify;
   pairs($('reach'), [
+    // Отдельной строкой, а не только в подписи карточки: преподавателей
+    // единицы, и в общей сумме настроивших их не разглядеть.
+    ['преподаватели', num(u.teachers || 0)],
     ['бот пишет сам', num(n.notify_on)],
     ['утреннее расписание', num(n.morning)],
     ['вечернее расписание', num(n.evening)],
@@ -876,6 +922,7 @@ async function loadHistory() {
 
 function render(view) {
   renderFigures(view);
+  renderVisits(view);
   renderWeb(view);
   renderResources(view);
   renderPlatforms(view);
@@ -965,6 +1012,7 @@ function bindResize() {
       if (state.view) {
         drawDayTrack(state.view);
         if (state.view.rasp) drawNewChart(state.view.rasp.stats.users.new_by_day);
+        if (state.view.rasp?.stats?.visits) drawVisitChart(state.view.rasp.stats.visits.by_day);
       }
       drawHostChart(state.samples);
     }, 150);

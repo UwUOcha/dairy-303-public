@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"sync"
 	"time"
 
@@ -59,6 +60,7 @@ type Syncer struct {
 	// Утром тридцать человек из одной группы жмут «сегодня» практически
 	// одновременно; без этого получилось бы тридцать запросов к вузу.
 	flight singleflight.Group
+	outage sourceOutage
 
 	mu       sync.Mutex
 	onChange ChangeFunc
@@ -83,7 +85,13 @@ func New(client importdata.Source, db *store.DB, opt Options, log *slog.Logger) 
 	if opt.MonthTimeout <= 0 {
 		opt.MonthTimeout = 2 * time.Minute
 	}
-	return &Syncer{client: client, db: db, opt: opt, log: log}
+	s := &Syncer{client: client, db: db, opt: opt, log: log}
+	since, err := db.SourceDownSince(context.Background())
+	if err != nil {
+		log.Warn("не удалось восстановить состояние источника", "ошибка", err)
+	}
+	s.outage.since = since
+	return s
 }
 
 // OnChange задаёт обработчик изменения расписания.
@@ -113,6 +121,7 @@ func (s *Syncer) Now() time.Time { return time.Now().In(s.opt.Location) }
 func (s *Syncer) SyncGroupTree(ctx context.Context) error {
 	tree, err := s.client.GroupTree(ctx)
 	if err != nil {
+		s.sourceResult(err)
 		return fmt.Errorf("дерево групп: %w", err)
 	}
 	if err := s.db.SaveGroupTree(ctx, tree); err != nil {
@@ -158,12 +167,14 @@ func (s *Syncer) SyncMonth(ctx context.Context, groupID int64, year, month int) 
 func (s *Syncer) syncMonth(ctx context.Context, groupID int64, year, month int) error {
 	ms, err := s.client.Month(ctx, groupID, year, month)
 	if err != nil {
+		s.sourceResult(err)
 		return err
 	}
 	changed, err := s.db.SaveMonth(ctx, ms)
 	if err != nil {
 		return err
 	}
+	s.sourceResult(nil)
 	// HTTP imports persist all metadata atomically with the authoritative month.
 	// The compatibility source is retained only for existing parser tests.
 	if ms.FetchedAt == "" {
@@ -206,20 +217,33 @@ func (s *Syncer) EnsureRange(ctx context.Context, groupID int64, from, to string
 	cur := time.Date(start.Year(), start.Month(), 1, 0, 0, 0, 0, time.UTC)
 	last := time.Date(end.Year(), end.Month(), 1, 0, 0, 0, 0, time.UTC)
 	for ; !cur.After(last); cur = cur.AddDate(0, 1, 0) {
+		if ctx.Err() != nil {
+			errs = append(errs, ctx.Err())
+			break
+		}
 		year, month := cur.Year(), int(cur.Month())
 		if !s.needsFetch(ctx, groupID, year, month) {
 			continue
+		}
+		if s.serveSaved(ctx, groupID, year, month) {
+			break
 		}
 		if err := s.SyncMonth(ctx, groupID, year, month); err != nil {
 			// Недоступный upstream — не повод отказать пользователю: то, что
 			// уже лежит в базе, мы всё равно покажем, пометив datedness.
 			errs = append(errs, err)
+			if ctx.Err() != nil {
+				break
+			}
 		}
 	}
 	return errors.Join(errs...)
 }
 
 func (s *Syncer) needsFetch(ctx context.Context, groupID int64, year, month int) bool {
+	if ctx.Err() != nil {
+		return false
+	}
 	st, err := s.db.MonthState(ctx, groupID, year, month)
 	if err != nil {
 		return true
@@ -331,18 +355,38 @@ func (s *Syncer) FullSync(ctx context.Context) error {
 //
 // Из 675 групп вуза их наберётся несколько десятков, и цена дневного контура
 // падает на порядок.
+//
+// Привязанный преподаватель — тоже живой пользователь, но его расписание
+// складывается из многих групп. Если источник отдаёт расписание
+// преподавателя целиком, горячим становится он сам: пара запросов за проход
+// вместо обхода всех его групп (см. syncTeacherFeeds). Иначе — и для того, у
+// кого нет учётной записи источника, — горячими делаются его группы с
+// занятиями начиная с первого числа месяца: раньше синк всё равно не
+// заглядывает.
 func (s *Syncer) HotSync(ctx context.Context) error {
-	ids, err := s.db.HotGroupIDs(ctx)
+	feeds := s.teacherFeeds(ctx)
+	now := s.Now()
+	since := schedule.FormatDate(time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, s.opt.Location))
+	ids, err := s.db.HotGroupIDs(ctx, since, feeds != nil)
 	if err != nil {
 		return err
 	}
 	var err2 error
-	if len(ids) > 0 {
-		err2 = s.syncGroups(ctx, ids, "горячий")
-		// Как и в полном обходе: проход состоялся, даже если пара месяцев не
-		// далась. Не отмечаем только полный обрыв.
+	if feeds != nil {
+		err2 = s.syncTeacherFeeds(ctx, feeds)
 		if errors.Is(err2, importdata.ErrAuth) || ctx.Err() != nil {
 			return err2
+		}
+	}
+	if len(ids) > 0 {
+		err3 := s.syncGroups(ctx, ids, "горячий")
+		// Как и в полном обходе: проход состоялся, даже если пара месяцев не
+		// далась. Не отмечаем только полный обрыв.
+		if errors.Is(err3, importdata.ErrAuth) || ctx.Err() != nil {
+			return err3
+		}
+		if err3 != nil {
+			err2 = err3
 		}
 	}
 	// Отметка нужна и при пустом списке: она говорит «контур отработал», и
@@ -351,4 +395,98 @@ func (s *Syncer) HotSync(ctx context.Context) error {
 		return err
 	}
 	return err2
+}
+
+// teacherFeeds отдаёт источник лент преподавателей или nil, если он их не
+// умеет. Ошибку проверки считаем отказом: тогда горячими станут группы
+// преподавателей, и его расписание всё равно не устареет.
+func (s *Syncer) teacherFeeds(ctx context.Context) importdata.TeacherSource {
+	feeds, ok := s.client.(importdata.TeacherSource)
+	if !ok {
+		return nil
+	}
+	work, cancel := context.WithTimeout(ctx, s.opt.MonthTimeout)
+	defer cancel()
+	supported, err := feeds.HasTeacherSchedule(work)
+	if err != nil {
+		s.log.Warn("не удалось узнать, отдаёт ли источник расписание преподавателя", "ошибка", err)
+		return nil
+	}
+	if !supported {
+		return nil
+	}
+	return feeds
+}
+
+// syncTeacherFeeds обновляет ленты преподавателей, к которым кто-то
+// привязан: каждая учётная запись за каждый покрываемый месяц.
+//
+// Месяц преподавателя записывается, только если ответили все его учётные
+// записи: лента из половины учётных записей объявила бы пары второй
+// половины отменёнными.
+func (s *Syncer) syncTeacherFeeds(ctx context.Context, source importdata.TeacherSource) error {
+	accounts, err := s.db.BoundTeacherAccounts(ctx)
+	if err != nil || len(accounts) == 0 {
+		return err
+	}
+	teachers := make([]int64, 0, len(accounts))
+	for t := range accounts {
+		teachers = append(teachers, t)
+	}
+	sort.Slice(teachers, func(i, j int) bool { return teachers[i] < teachers[j] })
+	months := s.monthsToCover()
+	started := time.Now()
+
+	var requests, failed, news int
+	var firstErr error
+	for _, teacher := range teachers {
+		for _, ym := range months {
+			var parts []importdata.TeacherMonth
+			complete := true
+			for _, account := range accounts[teacher] {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				requests++
+				work, cancel := context.WithTimeout(ctx, s.opt.MonthTimeout)
+				part, err := source.TeacherMonth(work, account, ym[0], ym[1])
+				cancel()
+				if err != nil {
+					failed++
+					complete = false
+					if firstErr == nil {
+						firstErr = err
+					}
+					if errors.Is(err, importdata.ErrAuth) {
+						s.log.Error("upstream отверг токен, ленты преподавателей не обновлены")
+						return err
+					}
+					s.log.Warn("лента преподавателя не загружена", "преподаватель", teacher, "учётная_запись", account, "год", ym[0], "месяц", ym[1], "ошибка", err)
+					break
+				}
+				parts = append(parts, part)
+			}
+			if !complete {
+				continue
+			}
+			changed, err := s.db.SaveTeacherFeed(ctx, teacher, ym[0], ym[1], parts)
+			if err != nil {
+				return err
+			}
+			if changed > 0 {
+				news++
+				s.log.Info("расписание преподавателя изменилось", "преподаватель", teacher, "год", ym[0], "месяц", ym[1], "дней", changed)
+			}
+		}
+	}
+	s.log.Info("ленты преподавателей обновлены",
+		"преподавателей", len(teachers),
+		"запросов", requests,
+		"ошибок", failed,
+		"с_правками", news,
+		"длительность", time.Since(started).Round(time.Second))
+	if failed > 0 && failed < requests {
+		return &PartialError{Contour: "преподаватели", Failed: failed, Requests: requests, Err: firstErr}
+	}
+	return firstErr
 }

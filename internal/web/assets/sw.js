@@ -1,6 +1,8 @@
 // A versioned app shell only. API responses use the explicit, bounded device
 // cache in data.mjs, with an offline label; they never masquerade as fresh.
-const CACHE = "mp-shell-v34";
+// Версию подставляет webd: отпечаток файлов оболочки и профиля
+// (internal/web/worker.go). Поднимать её руками не нужно.
+const CACHE = "mp-shell-dev";
 const FILES = [
   "/",
   "/app.css",
@@ -17,6 +19,7 @@ const FILES = [
   "/meetings.mjs",
   "/links.mjs",
   "/data.mjs",
+  "/notes.mjs",
   "/platform.mjs",
   "/demo.mjs",
   "/icon.svg",

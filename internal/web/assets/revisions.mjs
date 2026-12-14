@@ -1,5 +1,17 @@
 import { snapshot, diffLessons } from "./changes.mjs";
 
+// Что поменялось в версии, решает ядро (schedule.Diff) — то же, что у бота.
+// Здесь правки только нормализуются для показа. Ответ, сохранённый на
+// устройстве до того, как ядро стало присылать changes, сравнивается
+// по-старому; тема занятия правкой не считается и там.
+export function revisionChanges(revision) {
+  const normalize = rows => snapshot({ days: [{ items: rows || [] }] }).map(({ topic, ...l }) => l);
+  if (!Array.isArray(revision?.changes))
+    return diffLessons(normalize(revision?.before), normalize(revision?.after));
+  const one = l => (l ? normalize([l])[0] || null : null);
+  return revision.changes.map(c => ({ kind: c.kind, before: one(c.before), after: one(c.after), fields: c.fields || [] }));
+}
+
 // A git-style patch keeps unchanged lessons and both sides of an edit. Removed
 // lessons keep their original day/time, including moves outside the current day.
 export function revisionRows(revision, grid) {
@@ -25,18 +37,19 @@ export function revisionRows(revision, grid) {
   };
   const before = numbered(revision.before),
     after = numbered(revision.after);
-  // Topics entered after a class aren't a schedule revision.
+  // Тему вуз проставляет задним числом: она не часть версии расписания.
   for (const l of [...before, ...after]) delete l.topic;
-  const changes = diffLessons(before, after),
-    added = new Set(changes.filter((c) => c.after).map((c) => c.after.id));
+  const changes = revisionChanges(revision),
+    added = new Set(changes.filter((c) => c.after).map((c) => c.after.id)),
+    removed = new Set(changes.filter((c) => c.before).map((c) => c.before.id));
   return [
     ...after.map((l) => ({
       ...l,
       revisionKind: added.has(l.id) ? "added" : "unchanged",
     })),
-    ...changes
-      .filter((c) => c.before)
-      .map((c) => ({ ...c.before, revisionKind: "removed" })),
+    ...before
+      .filter((l) => removed.has(l.id))
+      .map((l) => ({ ...l, revisionKind: "removed" })),
   ].sort(
     (a, b) =>
       a.date.localeCompare(b.date) ||

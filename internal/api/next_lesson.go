@@ -1,10 +1,11 @@
 package api
 
 import (
+	"errors"
 	"net/http"
-	"time"
 
 	"github.com/UwUOcha/dairy-303-public/internal/schedule"
+	"github.com/UwUOcha/dairy-303-public/internal/store"
 )
 
 const PathNextLesson = "/schedule/next-lesson"
@@ -23,30 +24,35 @@ type NextLessonResponse struct {
 
 func (s *Server) handleNextLesson(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	group, subgroup := intParam(r, "group"), intParam(r, "subgroup")
-	cx, err := s.resolveContext(ctx, group, subgroup)
+	sc := scopeOf(r)
+	cx, err := s.scopeContext(ctx, sc)
+	if errors.Is(err, store.ErrNotFound) {
+		// Как у дня и недели: бот отличает пропавшее расписание от сбоя.
+		s.fail(w, http.StatusNotFound, err)
+		return
+	}
 	if err != nil {
 		s.fail(w, http.StatusBadRequest, err)
 		return
 	}
-	now := time.Now().In(s.loc)
+	now := s.clock.Now()
 	if r.URL.Query().Get("from") == "tomorrow" {
-		now = time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, s.loc)
+		now = s.clock.Tomorrow()
 	}
 	from, to := schedule.FormatDate(now), schedule.FormatDate(now.AddDate(0, 0, NextLessonDays-1))
-	lessons, grid, err := s.load(ctx, group, from, to)
+	lessons, grid, err := s.scopeLoad(ctx, sc, from, to)
 	if err != nil {
 		s.fail(w, http.StatusInternalServerError, err)
 		return
 	}
 	out := NextLessonResponse{Context: cx, From: from, To: to}
-	out.Day, out.Lesson = schedule.NextLesson(lessons, grid, subgroup, now, NextLessonDays)
+	out.Day, out.Lesson = schedule.NextLesson(lessons, grid, sc.Subgroup, now, NextLessonDays)
 	checkedTo := to
 	if out.Lesson != nil {
 		checkedTo = out.Day.Date
 		out.Prev = schedule.ShiftWorkday(out.Day.Date, -1, grid)
 		out.Next = schedule.ShiftWorkday(out.Day.Date, 1, grid)
 	}
-	out.Freshness = s.freshness(ctx, group, from, checkedTo)
+	out.Freshness = s.scopeFreshness(ctx, sc, from, checkedTo)
 	writeJSON(w, http.StatusOK, out)
 }

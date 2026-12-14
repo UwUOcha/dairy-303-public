@@ -401,9 +401,30 @@ func (db *DB) ActiveGroupIDs(ctx context.Context) ([]int64, error) {
 // Это главная оптимизация синка: из 675 групп вуза реальных пользователей
 // соберут в лучшем случае несколько десятков, и только их нужно обновлять
 // часто.
-func (db *DB) HotGroupIDs(ctx context.Context) ([]int64, error) {
+//
+// Преподаватель привязан не к одной группе, а ко всем, у которых он ведёт:
+// без ленты преподавателя (см. teacher_feeds.go) его расписание складывается
+// из их пар. Тогда горячими становятся и они — но только те, где у него есть
+// занятия начиная с since. Группа, которую он вёл весной, его сегодняшнего
+// расписания не изменит.
+//
+// feeds — источник отдаёт ленты преподавателей. Тогда горячими остаются
+// группы только тех, у кого нет учётной записи источника: ленту по одному
+// имени не запросить.
+func (db *DB) HotGroupIDs(ctx context.Context, since string, feeds bool) ([]int64, error) {
 	rows, err := db.r.QueryContext(ctx,
-		`SELECT DISTINCT group_id FROM users WHERE group_id > 0 ORDER BY group_id`)
+		`SELECT group_id FROM users WHERE group_id > 0
+		 UNION
+		 SELECT gl.group_id FROM users u
+		 JOIN lesson_staff ls ON ls.staff_id = COALESCE((SELECT staff_id FROM staff_aliases WHERE id = u.teacher_id), u.teacher_id)
+		 JOIN lessons l ON l.id = ls.lesson_id
+		 JOIN group_lessons gl ON gl.lesson_id = l.id
+		 JOIN groups g ON g.id = gl.group_id
+		 WHERE u.group_id = 0 AND u.teacher_id > 0 AND l.date >= ?
+		   AND g.is_active = 1 AND g.shadowed = 0
+		   AND (? = 0 OR NOT EXISTS (SELECT 1 FROM staff_accounts a WHERE a.staff_id = ls.staff_id
+		                              AND a.account_id NOT IN (SELECT account_id FROM staff_vacancies)))
+		 ORDER BY 1`, since, b2i(feeds))
 	if err != nil {
 		return nil, err
 	}

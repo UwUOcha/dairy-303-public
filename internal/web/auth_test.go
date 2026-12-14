@@ -13,6 +13,19 @@ import (
 type authFake struct {
 	calls    []store.WebAuthRequest
 	response store.WebAuthResponse
+	notes    []store.NotesRequest
+	notesOut store.NotesResponse
+	visits   []store.WebVisitRequest
+}
+
+func (f *authFake) WebVisit(_ context.Context, in store.WebVisitRequest) error {
+	f.visits = append(f.visits, in)
+	return nil
+}
+
+func (f *authFake) Notes(_ context.Context, in store.NotesRequest) (store.NotesResponse, error) {
+	f.notes = append(f.notes, in)
+	return f.notesOut, nil
 }
 
 func (f *authFake) WebAuth(_ context.Context, in store.WebAuthRequest) (store.WebAuthResponse, error) {
@@ -33,11 +46,14 @@ func TestBetaGateBlocksShellAndEveryAPI(t *testing.T) {
 	if hits != 0 || len(f.calls) != 0 {
 		t.Fatal("unauthenticated work reached upstream")
 	}
-	for _, path := range []string{"/login", "/sw.js"} {
+	for _, path := range []string{"/login", "/sw.js", "/theme.js", "/stars.svg"} {
 		w := httptest.NewRecorder()
 		gate.ServeHTTP(w, httptest.NewRequest("GET", "https://beta.test"+path, nil))
 		if w.Code != 200 {
-			t.Fatal(w.Code)
+			t.Fatalf("%s: %d", path, w.Code)
+		}
+		if path == "/login" && !strings.Contains(w.Body.String(), `<script src="/theme.js"></script>`) {
+			t.Fatal("login page must load theme.js")
 		}
 	}
 }

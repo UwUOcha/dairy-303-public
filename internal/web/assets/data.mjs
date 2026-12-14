@@ -51,12 +51,20 @@ export function createData({ demo = false, storage, fetcher = fetch,
           cache: "no-store",
         });
         if (!response.ok) {
+          // Отказы лимита и окна гостя объясняет сам сервер: что случилось и
+          // поможет ли вход. Их текст показываем как есть.
+          const body = response.status === 403 || response.status === 429
+            ? await response.json().catch(() => ({}))
+            : {};
           const e = new Error(
-            response.status === 404
-              ? "Расписание не найдено. Выберите группу заново."
-              : "Не удалось загрузить данные. Попробуйте ещё раз.",
+            body.code && body.error
+              ? body.error
+              : response.status === 404
+                ? "Расписание не найдено. Выберите группу заново."
+                : "Не удалось загрузить данные. Попробуйте ещё раз.",
           );
           e.status = response.status;
+          e.code = body.code || "";
           throw e;
         }
         return response.json();
@@ -83,8 +91,9 @@ export function createData({ demo = false, storage, fetcher = fetch,
       return value;
     } catch (error) {
       // Client errors must not resurrect a deleted group from a previous cache.
+      // A rate limit is temporary: the saved copy is better than an error.
       const saved = cached();
-      if ((!error.status || error.status >= 500) && saved) return saved;
+      if ((!error.status || error.status >= 500 || error.status === 429) && saved) return saved;
       throw error;
     } finally {
       clearTimeout(timer);
@@ -209,16 +218,18 @@ async function demoRequest(path, p) {
     };
   }
   if (path === "/changes/history") {
-    const { snapshot } = await import("./changes.mjs");
+    const { snapshot, diffLessons } = await import("./changes.mjs");
     const current = snapshot(demoWeek(group.id, p.monday || monday(today()), Number(p.subgroup)));
     const intermediate = current.map((l,i) => i === 0 ? { ...l, classroom: "к. 3/412" } : l);
     if (current[0]) intermediate.push({ ...current[0], id: 987654, discipline: "Консультация по анатомии", minute_from: 980, minute_to: 1075 });
     const at = hours => new Date(Date.now() - hours*3600000).toISOString();
+    // Правки приходят готовыми, как от ядра; тема правкой не считается.
+    const plain = rows => rows.map(({ topic, ...l }) => l);
     const revisions = [
       { id: 103, created_at: at(1), before_at: at(5), before: intermediate, after: current },
       { id: 102, created_at: at(5), before_at: at(24), before: current, after: intermediate },
       { id: 101, created_at: at(24), before_at: at(30), before: [], after: current },
-    ];
+    ].map(r => ({ ...r, changes: diffLessons(plain(r.before), plain(r.after)) }));
     return p.id ? revisions.find(r => r.id === Number(p.id)) : { revisions: revisions.map(({before,after,...r}) => r), retention_days: 14 };
   }
   if (path === "/changes/dates") return { dates: [], today: today() };

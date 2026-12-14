@@ -25,6 +25,8 @@ func SessionKind(classType string) string {
 		return "Консультация"
 	case "coursework":
 		return "Курсовая"
+	case "test":
+		return "Контрольная"
 	}
 	switch {
 	case strings.HasPrefix(t, "экз"):
@@ -35,8 +37,10 @@ func SessionKind(classType string) string {
 		return "Зачёт"
 	case strings.HasPrefix(t, "конс"):
 		return "Консультация"
-	case strings.HasPrefix(t, "кп") || strings.HasPrefix(t, "курсов"):
+	case strings.HasPrefix(t, "кп") || strings.HasPrefix(t, "курсов") || strings.HasPrefix(t, "курсп"):
 		return "Курсовая"
+	case t == "кр" || t == "кр." || strings.HasPrefix(t, "контр"):
+		return "Контрольная"
 	}
 	return ""
 }

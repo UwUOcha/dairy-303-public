@@ -217,6 +217,30 @@ func mustParse(t *testing.T, s string) time.Time {
 	return v
 }
 
+// «Сегодня» в воскресенье — понедельник, но перенесённая на воскресенье пара
+// важнее правила: её не прячут за понедельником.
+func TestHomeDay(t *testing.T) {
+	g := testGrid()
+	sunday := Lesson{ID: 1, Date: "2025-09-21", TimeID: 1}
+	tests := []struct {
+		today   string
+		lessons []Lesson
+		want    string
+	}{
+		{"2025-09-19", nil, "2025-09-19"},                                                        // пятница
+		{"2025-09-20", nil, "2025-09-20"},                                                        // суббота учебная
+		{"2025-09-21", nil, "2025-09-22"},                                                        // воскресенье → понедельник
+		{"2025-09-21", []Lesson{sunday}, "2025-09-21"},                                           // пару перенесли на воскресенье
+		{"2025-09-21", []Lesson{{ID: 2, Date: "2025-09-21", Flags: FlagEmpty}}, "2025-09-22"},    // окно — не пара
+		{"2025-09-21", []Lesson{{ID: 3, Date: "2025-09-21", Flags: FlagNonStudy}}, "2025-09-22"}, // отметка неучебного дня — тоже
+	}
+	for _, tt := range tests {
+		if got := HomeDay(tt.today, g, tt.lessons); got != tt.want {
+			t.Errorf("HomeDay(%q) = %q, ожидалось %q", tt.today, got, tt.want)
+		}
+	}
+}
+
 func TestNearestWorkday(t *testing.T) {
 	g := testGrid()
 	tests := []struct{ from, want string }{
@@ -353,6 +377,29 @@ func TestComputeNowSkipsEmptyLesson(t *testing.T) {
 	}
 }
 
+// Отметка неучебного дня — не занятие: ни текущей, ни следующей парой она не
+// становится, хотя у неё есть время.
+func TestComputeNowSkipsNonStudyMark(t *testing.T) {
+	g := testGrid()
+	mark := lesson(1, "2025-09-19", 2, "Неучебный день", 0)
+	mark.Flags = FlagNonStudy
+	selfWork := lesson(2, "2025-09-19", 3, "Самоподготовка", 0)
+	selfWork.Flags = FlagSelfWork
+
+	d := BuildDay("2025-09-19", []Lesson{mark, selfWork}, g, 0)
+	n := ComputeNow(d, time.Date(2025, 9, 19, 11, 0, 0, 0, time.UTC))
+
+	if n.Current != nil {
+		t.Errorf("Current = %q, ожидалось пусто", n.Current.Discipline)
+	}
+	if n.Next == nil || n.Next.Discipline != "Самоподготовка" {
+		t.Errorf("Next = %+v, ожидалась самоподготовка: она занимает время", n.Next)
+	}
+	if n.RestToday != 1 {
+		t.Errorf("RestToday = %d, ожидалось 1", n.RestToday)
+	}
+}
+
 func TestGridIsWorkdayFallback(t *testing.T) {
 	// Сетка не загружена — считаем учебными понедельник–субботу.
 	var empty Grid
@@ -376,7 +423,14 @@ func TestSessionKindTakesOnlyExams(t *testing.T) {
 		{"Диф. зач", "Дифзачёт"},
 		{"Конс", "Консультация"},
 		{"КП", "Курсовая"},
+		{"КурсП", "Курсовая"},
 		{"Курсовая работа", "Курсовая"},
+		{"КР", "Контрольная"},
+		{" кр. ", "Контрольная"},
+		{"Контрольная работа", "Контрольная"},
+		{"test", "Контрольная"},
+		{"КрП", ""},
+		{"КлПр", ""},
 		{"Лек", ""},
 		{"Пр", ""},
 		{"Лб", ""},

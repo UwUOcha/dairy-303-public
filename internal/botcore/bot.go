@@ -2,6 +2,7 @@ package botcore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/UwUOcha/dairy-303-public/internal/profile"
 	"log/slog"
@@ -81,7 +82,10 @@ type Bot struct {
 	// author — кому уходят обращения и куда ведут ссылки «поделиться».
 	author Author
 	// tz — часовой пояс по умолчанию для новых пользователей, минуты от UTC.
+	// Нужен только времени рассылки; «сегодня» бот берёт из clock.
 	tz int
+	// clock — часы установки: сегодняшняя дата в поясе вуза.
+	clock schedule.Clock
 	// userLocks не даёт двум быстрым нажатиям одного человека прочитать один
 	// и тот же снимок настроек и затем перетереть изменения друг друга.
 	// Фиксированное число полос не растёт вместе с пользовательской базой.
@@ -93,7 +97,7 @@ type Bot struct {
 
 // New собирает маршрутизатор.
 func New(client *api.Client, tz int, log *slog.Logger, opts ...Option) *Bot {
-	b := &Bot{api: client, tz: tz, log: log, metrics: NewMetrics()}
+	b := &Bot{api: client, tz: tz, log: log, clock: schedule.NewClock(profile.Current().Location()), metrics: NewMetrics()}
 	for _, opt := range opts {
 		opt(b)
 	}
@@ -162,7 +166,7 @@ func (b *Bot) userLock(platform, userID string) *sync.Mutex {
 // markMenu сравнивает отправленную версию с предлагаемой, не отмечая доставку заранее.
 func (b *Bot) markMenu(user api.UserResponse, replies []Reply) []Reply {
 	for i := range replies {
-		replies[i].MenuSeen = replies[i].Menu != nil && user.User.MenuVersion == replies[i].Menu.Version()
+		replies[i].MenuSeen = replies[i].Menu != nil && !replies[i].MenuForce && user.User.MenuVersion == replies[i].Menu.Version()
 	}
 	return replies
 }
@@ -222,21 +226,46 @@ func (b *Bot) handleText(ctx context.Context, u Update, user api.UserResponse) (
 		b.forgetAwait(ctx, &user)
 	}
 
+	replies, err := b.command(ctx, u, user, text)
+	if name, _, _ := strings.Cut(text, " "); menuCommands[name] {
+		// Команду набирают вместо кнопки, когда кнопок внизу не видно: клиент
+		// мог потерять нижнее меню вместе с сообщением, к которому оно было
+		// прицеплено. Бот же помнит его доставленным и сам не пришлёт, — так
+		// что вместе с ответом на команду меню уходит заново.
+		for i := range replies {
+			if replies[i].Menu != nil {
+				replies[i].MenuForce = true
+				break
+			}
+		}
+	}
+	return replies, err
+}
+
+// menuCommands — команды, у которых есть кнопка в нижнем меню или которыми
+// его ищут. /now и /next сюда не входят: кнопок у них нет, их набирают все.
+var menuCommands = map[string]bool{
+	"/start": true, "/today": true, "/tomorrow": true, "/week": true,
+	"/menu": true, "/settings": true, "/help": true,
+}
+
+// command разбирает команды, кнопки нижнего меню и поиск.
+func (b *Bot) command(ctx context.Context, u Update, user api.UserResponse, text string) ([]Reply, error) {
 	switch {
 	case text == "/start" || strings.HasPrefix(text, "/start "):
 		return b.start(ctx, u, user, strings.TrimSpace(strings.TrimPrefix(text, "/start")))
 	case text == "/help":
 		return []Reply{{Text: helpText, Keyboard: HelpKeyboard(), Menu: menuFor(user)}}, nil
 	case text == "/today" || text == MenuToday:
-		return b.showDay(ctx, user, "", 0)
+		return b.showDay(ctx, user, "", View{})
 	case text == "/tomorrow" || text == MenuTomorrow || text == "⏭ Завтра":
 		return b.showTomorrow(ctx, user)
 	case text == "/week" || text == MenuWeek:
-		return b.showWeek(ctx, user, "", 0)
+		return b.showWeek(ctx, user, "", View{})
 	case text == "/next":
-		return b.showNextLesson(ctx, user, 0)
+		return b.showNextLesson(ctx, user, View{})
 	case text == "/now":
-		return b.showNow(ctx, user, 0)
+		return b.showNow(ctx, user, View{})
 	case text == "/menu" || text == MenuMore:
 		return b.more(user, false), nil
 	case text == "/settings" || text == MenuSettings:
@@ -246,8 +275,9 @@ func (b *Bot) handleText(ctx context.Context, u Update, user api.UserResponse) (
 		return b.settings(user, false)
 	}
 
-	// Всё остальное трактуем как название группы. Это же и есть путь
-	// первичной настройки, так что новому пользователю не нужно знать команд.
+	// Всё остальное трактуем как название группы или имя преподавателя. Это
+	// же и есть путь первичной настройки, так что новому пользователю не нужно
+	// знать команд.
 	return b.searchGroup(ctx, text, user)
 }
 
@@ -314,7 +344,7 @@ func (b *Bot) start(ctx context.Context, u Update, user api.UserResponse, payloa
 	}
 
 	// Настроенному человеку не нужен рассказ о боте — ему нужно расписание.
-	replies, err := b.showDay(ctx, user, "", 0)
+	replies, err := b.showDay(ctx, user, "", View{})
 	if err != nil || len(replies) == 0 {
 		return replies, err
 	}
@@ -354,34 +384,67 @@ func (b *Bot) searchGroup(ctx context.Context, query string, user api.UserRespon
 	if len(found.Groups) == 0 && found.Subgroup != nil {
 		return b.openSubgroup(ctx, user, *found.Subgroup)
 	}
-	groups := found.Groups
-	truncated := len(groups) > searchLimit
-	if truncated {
-		groups = groups[:searchLimit]
+	// Преподавателя ищем тем же текстом и всегда, а не только когда групп нет:
+	// «Арх» — это и начало группы, и начало фамилии, и решать за человека,
+	// кого он имел в виду, нельзя. Похож ли текст на имя, решает raspd.
+	teachers, err := b.api.FindTeachers(ctx, query, searchLimit+1)
+	if errors.Is(err, api.ErrNotFound) {
+		// raspd ещё не умеет искать преподавателей — ищем одни группы.
+		teachers, err = nil, nil
 	}
+	if err != nil {
+		return b.unavailable(err), nil
+	}
+	groups := found.Groups
 
-	switch len(groups) {
-	case 0:
+	switch {
+	case len(groups) == 0 && len(teachers) == 0:
 		return []Reply{{
-			Text:     fmt.Sprintf("Не нашёл группу «%s».\n\n%s", esc(shorten(query)), notFoundHint),
+			Text:     fmt.Sprintf("Не нашёл группу или преподавателя «%s».\n\n%s", esc(shorten(query)), notFoundHint),
 			Keyboard: &Keyboard{Rows: [][]Button{{{Label: "📚 Выбрать из списка институтов", Data: cbBrowse}}}},
 			Menu:     menuFor(user),
 		}}, nil
-	case 1:
-		// Единственное совпадение открываем без лишнего нажатия. Для новичка
-		// это и есть настройка, для остальных — просмотр.
+	// Единственное совпадение открываем без лишнего нажатия. Для новичка это
+	// и есть настройка, для остальных — просмотр.
+	case len(groups) == 1 && len(teachers) == 0:
 		return b.openGroup(ctx, user, groups[0].ID, false)
+	case len(groups) == 0 && len(teachers) == 1:
+		return b.openTeacher(ctx, user, teachers[0].ID, false)
 	}
 
-	text := "Нашёл несколько групп — выбери свою:"
-	if truncated {
+	shownGroups, shownTeachers := splitResults(len(groups), len(teachers), searchLimit)
+	truncated := shownGroups < len(groups) || shownTeachers < len(teachers)
+	var text string
+	switch {
+	case len(teachers) == 0 && truncated:
 		text = fmt.Sprintf("Групп с таким названием много — вот первые %d:", searchLimit)
+	case len(teachers) == 0:
+		text = "Нашёл несколько групп — выбери свою:"
+	case len(groups) == 0 && truncated:
+		text = fmt.Sprintf("Преподавателей с таким именем много — вот первые %d. Допиши имя или инициалы, чтобы сузить поиск:", searchLimit)
+	case len(groups) == 0:
+		text = "Нашёл несколько преподавателей — выбери:"
+	case truncated:
+		text = fmt.Sprintf("Совпадений много — вот первые %d групп и преподавателей:", searchLimit)
+	default:
+		text = "Нашёл и группы, и преподавателей — выбери:"
 	}
-	return []Reply{{
-		Text:     text,
-		Keyboard: GroupsKeyboard(groups, true),
-		Menu:     menuFor(user),
-	}}, nil
+	k := GroupsKeyboard(groups[:shownGroups], false)
+	k.Rows = append(k.Rows, teacherRows(teachers[:shownTeachers])...)
+	if shownGroups > 0 {
+		k.Rows = append(k.Rows, []Button{{Label: "📚 Выбрать из списка институтов", Data: cbBrowse}})
+	}
+	return []Reply{{Text: text, Keyboard: k, Menu: menuFor(user)}}, nil
+}
+
+// splitResults делит место в списке между группами и преподавателями: каждому
+// поровну, а недобранное одним отдаётся другому. Иначе десяток групп по
+// «Арх» вытеснил бы единственного Архипова, ради которого человек и писал.
+func splitResults(groups, teachers, limit int) (int, int) {
+	g, t := min(groups, limit/2), min(teachers, limit/2)
+	g = min(groups, limit-t)
+	t = min(teachers, limit-g)
+	return g, t
 }
 
 // openSubgroup доводит до конца запрос, оказавшийся названием подгруппы.
@@ -437,13 +500,13 @@ func (b *Bot) handleCallback(ctx context.Context, u Update, user api.UserRespons
 
 	switch prefix {
 	case cbDay:
-		return b.showDay(ctx, user, arg(args, 0), guestArg(args, 1))
+		return b.showDay(ctx, user, arg(args, 0), parseView(arg(args, 1)))
 	case cbWeek:
-		return b.showWeek(ctx, user, arg(args, 0), guestArg(args, 1))
+		return b.showWeek(ctx, user, arg(args, 0), parseView(arg(args, 1)))
 	case cbNextLesson:
-		return b.showNextLesson(ctx, user, guestArg(args, 0))
+		return b.showNextLesson(ctx, user, parseView(arg(args, 0)))
 	case cbNow:
-		return b.showNow(ctx, user, guestArg(args, 0))
+		return b.showNow(ctx, user, parseView(arg(args, 0)))
 	case cbSettings:
 		return b.settings(user, true)
 	case cbClose:
@@ -485,6 +548,19 @@ func (b *Bot) handleCallback(ctx context.Context, u Update, user api.UserRespons
 			return nil, err
 		}
 		return b.pickGroup(ctx, user, id, true)
+
+	case cbTeacherPick, cbTeacherAdopt, cbTeacherUndo:
+		id, err := strconv.ParseInt(arg(args, 0), 10, 64)
+		if err != nil {
+			return nil, err
+		}
+		switch prefix {
+		case cbTeacherPick:
+			return b.openTeacher(ctx, user, id, true)
+		case cbTeacherAdopt:
+			return b.pickTeacher(ctx, user, id, true)
+		}
+		return b.undoTeacher(ctx, user, id)
 
 	case cbTwinMen:
 		return b.twinPicker(ctx, user)
@@ -578,8 +654,9 @@ func arg(args []string, i int) string {
 	return ""
 }
 
-// guestArg достаёт id просматриваемой чужой группы. Мусор в этой позиции —
-// не повод отвечать ошибкой: покажем своё расписание, это безопасный исход.
+// guestArg достаёт id чужой группы там, где речь может идти только о группе:
+// в новостях о правках. Мусор в этой позиции — не повод отвечать ошибкой:
+// покажем своё расписание, это безопасный исход.
 func guestArg(args []string, i int) int64 {
 	id, err := strconv.ParseInt(arg(args, i), 10, 64)
 	if err != nil || id < 0 {
@@ -590,7 +667,8 @@ func guestArg(args []string, i int) int64 {
 
 // ── показ расписания ────────────────────────────────────────────────────────
 
-// requireGroup возвращает подсказку, если человек ещё не выбрал группу.
+// requireGroup возвращает подсказку, если человек ещё не выбрал ни группу, ни
+// преподавателя.
 func requireGroup(user api.UserResponse) []Reply {
 	if user.User.Configured() {
 		return nil
@@ -601,34 +679,86 @@ func requireGroup(user api.UserResponse) []Reply {
 	}}
 }
 
-// target решает, чьё расписание показываем.
+// target решает, чьё расписание показываем, и возвращает область запроса к
+// raspd вместе с гостем, которого надо подписать на экране.
 //
-// guest — id группы из callback-данных; 0 означает «своё». Совпадение с
-// собственной группой тоже считается своим: чужой шапки и кнопки «сделать
+// v — гость из callback-данных; нулевой означает «своё». Совпадение с
+// собственной привязкой тоже считается своим: чужой шапки и кнопки «сделать
 // моей» там быть не должно.
-func target(user api.UserResponse, guest int64) (groupID, subgroupID, asGuest int64) {
-	if guest == 0 || guest == user.User.GroupID {
-		return user.User.GroupID, user.User.SubgroupID, 0
+func target(user api.UserResponse, v View) (api.Scope, View) {
+	switch {
+	case v.teacher > 0 && !ownTeacher(user, v.teacher):
+		return api.Scope{Teacher: v.teacher}, v
+	case v.group > 0 && v.group != user.User.GroupID:
+		// В гостях подгруппа не фильтруется: своей у чужой группы у человека
+		// нет, а показать половину пар молча — худшее, что можно сделать.
+		return api.Scope{Group: v.group}, v
 	}
-	// В гостях подгруппа не фильтруется: своей у чужой группы у человека нет,
-	// а показать половину пар молча — худшее, что можно сделать.
-	return guest, 0, guest
+	return ownScope(user.User), View{}
 }
 
-func (b *Bot) showDay(ctx context.Context, user api.UserResponse, date string, guest int64) ([]Reply, error) {
-	groupID, subgroupID, asGuest := target(user, guest)
-	if asGuest == 0 {
+// ownScope — своё расписание человека: группы с подгруппой или
+// преподавателя.
+func ownScope(u store.User) api.Scope {
+	if u.IsTeacher() {
+		return api.Scope{Teacher: u.TeacherID}
+	}
+	return api.Scope{Group: u.GroupID, Subgroup: u.SubgroupID}
+}
+
+// ownTeacher сообщает, что это и есть преподаватель человека. Сверяем и с
+// записью, и с карточкой: справочник мог слить две карточки в одну, и тогда
+// в записи остался старый id, а в кнопке приезжает новый.
+func ownTeacher(user api.UserResponse, id int64) bool {
+	if !user.User.IsTeacher() {
+		return false
+	}
+	return id == user.User.TeacherID || (user.Teacher != nil && id == user.Teacher.ID)
+}
+
+// viewFailed — ответ на неудачный запрос расписания. Чужое расписание могло
+// исчезнуть, пока кнопка лежала в переписке, и «сервис недоступен» в ответ на
+// это было бы неправдой.
+func (b *Bot) viewFailed(err error, guest View, user api.UserResponse) []Reply {
+	if guest.own() || !errors.Is(err, api.ErrNotFound) {
+		return b.unavailable(err)
+	}
+	text := viewGoneText
+	if guest.teacher > 0 {
+		text = teacherGoneText
+	}
+	r := Reply{Text: text, Edit: true, Menu: menuFor(user)}
+	if user.User.Configured() {
+		r.Keyboard = &Keyboard{Rows: [][]Button{{{Label: "◀️ Моё расписание", Data: cb(cbDay, todayArg)}}}}
+	}
+	return []Reply{r}
+}
+
+func (b *Bot) showDay(ctx context.Context, user api.UserResponse, date string, v View) ([]Reply, error) {
+	sc, guest := target(user, v)
+	if guest.own() {
 		if r := requireGroup(user); r != nil {
 			return r, nil
 		}
 	}
-	resp, err := b.api.Day(ctx, groupID, subgroupID, date)
+	// «Сегодня» в выходной — ближайший учебный день: в воскресенье занятий не
+	// бывает, и экран «выходной» человеку ни к чему. Какой день считать
+	// таким, решает raspd: сетку учебных дней знает только он.
+	home := date == "" || date == todayArg
+	if home {
+		date = api.DateHome
+	}
+	resp, err := b.api.Day(ctx, sc, date)
 	if err != nil {
-		return b.unavailable(err), nil
+		return b.viewFailed(err, guest, user), nil
+	}
+	note := ""
+	if home && resp.Day.Date != resp.Today {
+		note = homeShiftedNote + "\n\n"
 	}
 	return []Reply{{
-		Text:     guestPrefix(asGuest) + FormatDay(resp),
-		Keyboard: DayKeyboard(resp, asGuest),
+		Text:     guestPrefix(guest) + note + FormatDay(resp),
+		Keyboard: DayKeyboard(resp, guest),
 		Edit:     true,
 		Menu:     menuFor(user),
 	}}, nil
@@ -639,11 +769,14 @@ func (b *Bot) showDay(ctx context.Context, user api.UserResponse, date string, g
 // Подпись повторяется на каждом экране просмотра намеренно: человек листает
 // стрелками, забывает, куда зашёл, и «почему у меня не те пары» — самый
 // дорогой вопрос, который бот может породить.
-func guestPrefix(guest int64) string {
-	if guest == 0 {
-		return ""
+func guestPrefix(guest View) string {
+	switch {
+	case guest.teacher > 0:
+		return guestTeacherNote + "\n\n"
+	case guest.group > 0:
+		return guestNote + "\n\n"
 	}
-	return guestNote + "\n\n"
+	return ""
 }
 
 // showTomorrow opens the first day with lessons starting tomorrow.
@@ -651,60 +784,66 @@ func (b *Bot) showTomorrow(ctx context.Context, user api.UserResponse) ([]Reply,
 	if r := requireGroup(user); r != nil {
 		return r, nil
 	}
-	r, err := b.api.NextStudyDay(ctx, user.User.GroupID, user.User.SubgroupID)
+	r, err := b.api.NextStudyDay(ctx, ownScope(user.User))
 	if err != nil {
 		return b.unavailable(err), nil
 	}
 	return []Reply{formatNextStudyDay(r, user)}, nil
 }
 
-func (b *Bot) showWeek(ctx context.Context, user api.UserResponse, monday string, guest int64) ([]Reply, error) {
-	groupID, subgroupID, asGuest := target(user, guest)
-	if asGuest == 0 {
+func (b *Bot) showWeek(ctx context.Context, user api.UserResponse, monday string, v View) ([]Reply, error) {
+	sc, guest := target(user, v)
+	if guest.own() {
 		if r := requireGroup(user); r != nil {
 			return r, nil
 		}
 	}
-	resp, err := b.api.Week(ctx, groupID, subgroupID, monday)
+	// «Неделя» — неделя дня кнопки «Сегодня»: в воскресенье нынешняя уже
+	// прошла, и нужна следующая (см. showDay).
+	home := monday == ""
+	if home {
+		monday = api.DateHome
+	}
+	resp, err := b.api.Week(ctx, sc, monday)
 	if err != nil {
-		return b.unavailable(err), nil
+		return b.viewFailed(err, guest, user), nil
+	}
+	note := ""
+	if home && resp.HomeMonday != "" && resp.HomeMonday != resp.ThisMonday {
+		note = weekShiftedNote + "\n\n"
 	}
 	return []Reply{{
-		Text:     guestPrefix(asGuest) + FormatWeek(resp),
-		Keyboard: WeekKeyboard(resp, asGuest),
+		Text:     guestPrefix(guest) + note + FormatWeek(resp),
+		Keyboard: WeekKeyboard(resp, guest),
 		Edit:     true,
 		Menu:     menuFor(user),
 	}}, nil
 }
 
-func (b *Bot) showNow(ctx context.Context, user api.UserResponse, guest int64) ([]Reply, error) {
-	groupID, subgroupID, asGuest := target(user, guest)
-	if asGuest == 0 {
+func (b *Bot) showNow(ctx context.Context, user api.UserResponse, v View) ([]Reply, error) {
+	sc, guest := target(user, v)
+	if guest.own() {
 		if r := requireGroup(user); r != nil {
 			return r, nil
 		}
 	}
-	tz := user.User.TZOffset
-	if tz == 0 {
-		tz = b.tz
-	}
-	resp, err := b.api.Now(ctx, groupID, subgroupID, tz)
+	resp, err := b.api.Now(ctx, sc)
 	if err != nil {
-		return b.unavailable(err), nil
+		return b.viewFailed(err, guest, user), nil
 	}
 	refresh := Button{Label: "🔄 Обновить", Data: cbNow}
-	if asGuest != 0 {
-		refresh.Data = cb(cbNow, strconv.FormatInt(asGuest, 10))
+	if !guest.own() {
+		refresh.Data = cb(cbNow, guest.arg())
 	}
 	k := &Keyboard{Rows: [][]Button{{
 		refresh,
-		{Label: MenuToday, Data: cbView(cbDay, resp.Today, asGuest)},
+		{Label: MenuToday, Data: cbView(cbDay, resp.Today, guest)},
 	}}}
-	if asGuest != 0 {
-		k.Rows = append(k.Rows, guestRow(asGuest))
+	if !guest.own() {
+		k.Rows = append(k.Rows, guestRow(guest))
 	}
 	return []Reply{{
-		Text:     guestPrefix(asGuest) + FormatNow(resp),
+		Text:     guestPrefix(guest) + FormatNow(resp),
 		Keyboard: k,
 		Edit:     true,
 		Menu:     menuFor(user),
@@ -811,7 +950,7 @@ func (b *Bot) openGroup(ctx context.Context, user api.UserResponse, groupID int6
 	if !user.User.Configured() {
 		return b.pickGroup(ctx, user, groupID, edit)
 	}
-	replies, err := b.showDay(ctx, user, "", groupID)
+	replies, err := b.showDay(ctx, user, "", GroupView(groupID))
 	if err != nil || len(replies) == 0 {
 		return replies, err
 	}
@@ -828,6 +967,9 @@ func (b *Bot) pickGroup(ctx context.Context, user api.UserResponse, groupID int6
 		u.SubgroupID = 0
 	}
 	u.GroupID = groupID
+	// Группа вытесняет преподавателя: две привязки разом запутали бы и
+	// рассылку, и самого человека.
+	u.TeacherID = 0
 	if err := b.saveUser(ctx, &user, u); err != nil {
 		return b.unavailable(err), nil
 	}
@@ -841,7 +983,7 @@ func (b *Bot) pickGroup(ctx context.Context, user api.UserResponse, groupID int6
 	}
 
 	// Подгрупп нет — настройка окончена, показываем расписание.
-	day, err := b.showDay(ctx, user, "", 0)
+	day, err := b.showDay(ctx, user, "", View{})
 	if err != nil {
 		return nil, err
 	}
@@ -856,12 +998,116 @@ func (b *Bot) pickGroup(ctx context.Context, user api.UserResponse, groupID int6
 	return day, nil
 }
 
+// ── преподаватель вместо группы ─────────────────────────────────────────────
+//
+// Тот, кто не учится, а преподаёт, приходит в бот за своим расписанием, и
+// группа ему ни к чему. Сценарий повторяет групповой: новичку выбор и есть
+// настройка, а уже настроенному расписание преподавателя открывается в гостях,
+// и привязать его можно отдельной кнопкой «это я».
+
+// openTeacher показывает расписание преподавателя, не трогая привязку, — кроме
+// новичка: ему выбор и есть настройка (см. openGroup).
+func (b *Bot) openTeacher(ctx context.Context, user api.UserResponse, teacherID int64, edit bool) ([]Reply, error) {
+	if !user.User.Configured() {
+		return b.pickTeacher(ctx, user, teacherID, edit)
+	}
+	replies, err := b.showDay(ctx, user, "", TeacherView(teacherID))
+	if err != nil || len(replies) == 0 {
+		return replies, err
+	}
+	replies[0].Edit = edit
+	return replies, nil
+}
+
+// pickTeacher делает расписание преподавателя своим вместо группы.
+//
+// Группа с подгруппой сбрасываются, а с ними из очереди уходят и новости о
+// правках группы (см. store.SaveUser). Новичку под расписанием остаётся
+// кнопка «это не я»: студент, написавший свою фамилию вместо группы, может
+// совпасть с преподавателем, и выбираться из чужого расписания через
+// настройки ему незачем.
+func (b *Bot) pickTeacher(ctx context.Context, user api.UserResponse, teacherID int64, edit bool) ([]Reply, error) {
+	// День спрашиваем до сохранения: он же проверяет, что преподаватель
+	// существует, и отдаёт его настоящий id, если карточку успели слить.
+	day, err := b.api.Day(ctx, api.Scope{Teacher: teacherID}, "")
+	if errors.Is(err, api.ErrNotFound) || (err == nil && day.Teacher == nil) {
+		return []Reply{{Text: teacherGoneText, Edit: edit, Menu: menuFor(user)}}, nil
+	}
+	if err != nil {
+		return b.unavailable(err), nil
+	}
+	before := user
+	u := user.User
+	u.TeacherID = day.Teacher.ID
+	u.GroupID, u.SubgroupID = 0, 0
+	if err := b.saveUser(ctx, &user, u); err != nil {
+		return b.unavailable(err), nil
+	}
+
+	name := esc(day.Teacher.Label())
+	head := fmt.Sprintf(teacherAdoptedText, name)
+	k := DayKeyboard(day, View{})
+	switch {
+	case !before.User.Configured():
+		head = fmt.Sprintf(teacherPickedText, name)
+		k.Rows = append(k.Rows, []Button{{
+			Label: "↩️ Это не я",
+			Data:  cb(cbTeacherUndo, strconv.FormatInt(u.TeacherID, 10)),
+		}})
+	case before.User.GroupID > 0 && before.Group != nil:
+		head += "\n" + fmt.Sprintf(groupReleasedText, esc(before.Group.Name))
+	}
+	head += "\n\n" + profile.Current().Render(profile.Current().Text("teacher_disclaimer", teacherDisclaimer), true)
+	return []Reply{{
+		Text:     head + "\n\n" + FormatDay(day),
+		Keyboard: k,
+		Edit:     edit,
+		Menu:     menuFor(user),
+	}}, nil
+}
+
+// undoTeacher снимает привязку к преподавателю, сделанную по ошибке, и
+// возвращает человека к выбору.
+//
+// Кнопка живёт в переписке вечно. Если с тех пор человек выбрал что-то
+// другое, она ничего не трогает: снимать чужой, более поздний выбор по
+// позавчерашней кнопке нельзя.
+func (b *Bot) undoTeacher(ctx context.Context, user api.UserResponse, teacherID int64) ([]Reply, error) {
+	if !ownTeacher(user, teacherID) {
+		return b.settings(user, true)
+	}
+	u := user.User
+	u.TeacherID = 0
+	if err := b.saveUser(ctx, &user, u); err != nil {
+		return b.unavailable(err), nil
+	}
+	return []Reply{{
+		Text:     teacherUndoneText + "\n\n" + profile.Current().Render(profile.Current().Text("onboarding", onboardingText), true),
+		Edit:     true,
+		Keyboard: &Keyboard{Rows: [][]Button{{{Label: "📚 Выбрать из списка институтов", Data: cbBrowse}}}},
+	}}, nil
+}
+
+// groupOnly отсекает экраны, которые бывают только у группы, — подгруппу и
+// копии. У преподавателя их нет, а кнопка могла остаться в переписке с тех
+// пор, как человек был студентом.
+func (b *Bot) groupOnly(user api.UserResponse) []Reply {
+	if r := requireGroup(user); r != nil {
+		return r
+	}
+	if user.User.IsTeacher() {
+		r, _ := b.settings(user, true)
+		return r
+	}
+	return nil
+}
+
 // subgroupPicker показывает выбор подгруппы или nil, если подгрупп нет.
 //
 // justPicked — человек пришёл сюда прямо с выбора группы, а не из настроек.
 func (b *Bot) subgroupPicker(ctx context.Context, user api.UserResponse, edit, justPicked bool) ([]Reply, error) {
-	if !user.User.Configured() {
-		return requireGroup(user), nil
+	if r := b.groupOnly(user); r != nil {
+		return r, nil
 	}
 	subs, err := b.api.Subgroups(ctx, user.User.GroupID)
 	if err != nil {
@@ -882,7 +1128,7 @@ func (b *Bot) subgroupPicker(ctx context.Context, user api.UserResponse, edit, j
 }
 
 func (b *Bot) pickSubgroup(ctx context.Context, user api.UserResponse, subgroupID int64) ([]Reply, error) {
-	if r := requireGroup(user); r != nil {
+	if r := b.groupOnly(user); r != nil {
 		return r, nil
 	}
 	// Кнопка могла приехать из старого сообщения — например, человек сменил
@@ -908,7 +1154,7 @@ func (b *Bot) pickSubgroup(ctx context.Context, user api.UserResponse, subgroupI
 		return b.unavailable(err), nil
 	}
 
-	day, err := b.showDay(ctx, user, "", 0)
+	day, err := b.showDay(ctx, user, "", View{})
 	if err != nil {
 		return nil, err
 	}
@@ -932,7 +1178,7 @@ func (b *Bot) pickSubgroup(ctx context.Context, user api.UserResponse, subgroupI
 // Поэтому выбор всегда можно забрать себе.
 
 func (b *Bot) twinPicker(ctx context.Context, user api.UserResponse) ([]Reply, error) {
-	if r := requireGroup(user); r != nil {
+	if r := b.groupOnly(user); r != nil {
 		return r, nil
 	}
 	twins, err := b.api.GroupTwins(ctx, user.User.GroupID)
@@ -951,7 +1197,7 @@ func (b *Bot) twinPicker(ctx context.Context, user api.UserResponse) ([]Reply, e
 
 // pickTwin переносит привязку на другую копию той же группы.
 func (b *Bot) pickTwin(ctx context.Context, user api.UserResponse, groupID int64) ([]Reply, error) {
-	if r := requireGroup(user); r != nil {
+	if r := b.groupOnly(user); r != nil {
 		return r, nil
 	}
 	twins, err := b.api.GroupTwins(ctx, user.User.GroupID)
@@ -1000,7 +1246,7 @@ func (b *Bot) pickTwin(ctx context.Context, user api.UserResponse, groupID int64
 		return b.unavailable(err), nil
 	}
 
-	day, err := b.showDay(ctx, user, "", 0)
+	day, err := b.showDay(ctx, user, "", View{})
 	if err != nil {
 		return nil, err
 	}
@@ -1035,8 +1281,11 @@ const (
 // notifyMenu рисует вкладку уведомлений по уже загруженному пользователю.
 func (b *Bot) notifyMenu(user api.UserResponse, edit bool) []Reply {
 	text := notifyText
-	if !user.User.Notify {
+	switch {
+	case !user.User.Notify:
 		text = notifyOffText
+	case user.User.IsTeacher():
+		text = notifyTeacherText
 	}
 	return []Reply{{Text: text, Edit: edit, Keyboard: NotifyKeyboard(user.User)}}
 }
@@ -1253,11 +1502,7 @@ func hasSubgroup(subs []store.Subgroup, id int64) bool {
 // Обращений к raspd тут по-прежнему нет: дни приезжают в самом сообщении
 // очереди, потому что raspd посчитал их один раз на всю группу.
 func (b *Bot) ChangeMessage(u store.User, p store.ChangePayload) (string, *Keyboard) {
-	tz := u.TZOffset
-	if tz == 0 {
-		tz = b.tz
-	}
-	today := TodayIn(tz)
+	today := b.clock.Today()
 	group := strconv.FormatInt(p.GroupID, 10)
 
 	text := "📌 <b>Расписание изменилось</b>\n\nВуз поправил " + esc(monthPhrase(p.Year, p.Month)) + "."
@@ -1393,9 +1638,10 @@ func (b *Bot) setMorning(ctx context.Context, user api.UserResponse, on bool) ([
 // сколько угодно, а снимки — трое суток, и обещать по старой кнопке то, чего
 // уже нет, нельзя.
 func (b *Bot) changeList(ctx context.Context, user api.UserResponse, group int64) ([]Reply, error) {
-	groupID, _, asGuest := target(user, group)
+	sc, asGuest := target(user, GroupView(group))
+	groupID := sc.Group
 	if groupID == 0 {
-		return requireGroup(user), nil
+		return b.noChanges(ctx, user)
 	}
 	resp, err := b.api.ChangedDates(ctx, groupID)
 	if err != nil {
@@ -1414,7 +1660,7 @@ func (b *Bot) changeList(ctx context.Context, user api.UserResponse, group int64
 	}
 
 	text := "<b>🔍 Что изменилось</b>\n"
-	if asGuest == 0 && user.Group != nil {
+	if asGuest.own() && user.Group != nil {
 		text += "<i>" + esc(user.Group.Name) + "</i>\n"
 	}
 	text += "\n" + changesListText
@@ -1426,11 +1672,23 @@ func (b *Bot) changeList(ctx context.Context, user api.UserResponse, group int64
 	}}, nil
 }
 
+// noChanges отвечает на кнопку правок своей группы тому, у кого группы нет:
+// новичку — приглашением выбрать, преподавателю — его расписанием. Новостей о
+// правках у преподавателя не бывает, но кнопка могла остаться с тех пор, как
+// он был привязан к группе.
+func (b *Bot) noChanges(ctx context.Context, user api.UserResponse) ([]Reply, error) {
+	if r := requireGroup(user); r != nil {
+		return r, nil
+	}
+	return b.showDay(ctx, user, "", View{})
+}
+
 // changeDay показывает «до/после» одного дня.
 func (b *Bot) changeDay(ctx context.Context, user api.UserResponse, group int64, date string) ([]Reply, error) {
-	groupID, subgroupID, asGuest := target(user, group)
+	sc, asGuest := target(user, GroupView(group))
+	groupID, subgroupID := sc.Group, sc.Subgroup
 	if groupID == 0 {
-		return requireGroup(user), nil
+		return b.noChanges(ctx, user)
 	}
 	if _, err := schedule.ParseDate(date); err != nil {
 		return b.changeList(ctx, user, group)
@@ -1468,7 +1726,7 @@ type Digest struct {
 func (b *Bot) Digest(ctx context.Context, u store.User, kind store.NotifyKind) (Digest, error) {
 	var resp api.DayResponse
 	if kind == store.NotifyEvening {
-		next, err := b.api.NextStudyDay(ctx, u.GroupID, u.SubgroupID)
+		next, err := b.api.NextStudyDay(ctx, ownScope(u))
 		if err != nil {
 			return Digest{}, err
 		}
@@ -1481,7 +1739,7 @@ func (b *Bot) Digest(ctx context.Context, u store.User, kind store.NotifyKind) (
 			Prev: next.Prev, Next: next.Next, Freshness: next.Freshness}
 	} else {
 		var err error
-		resp, err = b.api.Day(ctx, u.GroupID, u.SubgroupID, "")
+		resp, err = b.api.Day(ctx, ownScope(u), "")
 		if err != nil {
 			return Digest{}, err
 		}
@@ -1494,7 +1752,7 @@ func (b *Bot) Digest(ctx context.Context, u store.User, kind store.NotifyKind) (
 			head, when = "🌙 <b>Следующий учебный день</b>", "В следующий учебный день"
 		}
 	}
-	kb := DayKeyboard(resp, 0)
+	kb := DayKeyboard(resp, View{})
 	if kind == store.NotifyMorning {
 		// Утренняя рассылка включена по умолчанию и приходит до того, как
 		// человек проснулся, — значит и отписка должна быть в самом сообщении.
@@ -1508,7 +1766,7 @@ func (b *Bot) Digest(ctx context.Context, u store.User, kind store.NotifyKind) (
 	return Digest{
 		Text:  head + "\n\n" + FormatDay(resp),
 		KB:    kb,
-		Empty: resp.Day.Empty() && !resp.Missing && !resp.Stale,
+		Empty: resp.Day.Free() && !resp.Missing && !resp.Stale,
 		When:  when,
 	}, nil
 }
@@ -1527,6 +1785,8 @@ func (b *Bot) EmptyHint(when string) (string, *Keyboard) {
 	}}
 }
 
-// TodayIn возвращает сегодняшнюю дату в поясе пользователя — нужно
-// рассыльщику, чтобы не слать расписание за вчера.
+// TodayIn возвращает сегодняшнюю дату в поясе пользователя — нужно только
+// рассыльщику: минуту рассылки store тоже считает по личному смещению, и
+// отметка «уже писали сегодня» должна совпадать с ней. Всё остальное «сегодня»
+// у бота — в поясе вуза, см. Bot.clock.
 func TodayIn(tzOffset int) string { return schedule.FormatDate(userTime(tzOffset)) }

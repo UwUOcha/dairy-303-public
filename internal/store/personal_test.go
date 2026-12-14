@@ -24,9 +24,13 @@ func TestPersonalQueueBaselineAndConcurrentAck(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Новость уходит после повторной проверки: тот же месяц ещё раз.
 	enqueue := func() {
 		t.Helper()
 		if _, err := db.EnqueueChange(ctx, 232, 2026, 9); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.SaveMonth(ctx, month); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -99,6 +103,9 @@ func TestPersonalBaselineSurvivesSharedFlowUpdate(t *testing.T) {
 		}
 	}
 	if _, err := db.EnqueueChange(ctx, 2, 2026, 9); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SaveMonth(ctx, ms); err != nil { // повторная проверка
 		t.Fatal(err)
 	}
 	items, err := db.TakeOutbox(ctx, "tg", 10)

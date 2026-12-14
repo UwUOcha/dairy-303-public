@@ -138,6 +138,7 @@ func run(log *slog.Logger, ring *logbuf.Ring, background bool) error {
 	}
 	defer db.Close()
 	log.Info("база открыта", "путь", cfg.DBPath)
+	db.SetChangeConfirm(store.ChangeConfirm{After: cfg.ChangeConfirm, LossAfter: cfg.ChangeLossConfirm})
 
 	client, err := providerclient.New(cfg.ProviderURL, cfg.ProviderToken, db, cfg.ImportLegacyIDs, profile.Current().Timezone)
 	if err != nil {
@@ -159,6 +160,8 @@ func run(log *slog.Logger, ring *logbuf.Ring, background bool) error {
 	// Расписание месяца изменилось — ставим подписчикам группы сообщение в
 	// очередь. Дальше его заберёт botd: доставка не дело этого демона, а
 	// событие рождается только здесь, при сравнении хэшей в SaveMonth.
+	// Сообщение придержано до повторной проверки правки: следующий запрос
+	// месяца должен показать то же самое (см. store.ChangeConfirm).
 	//
 	// Правки расписания в вузе идут постоянно, и узнать о них заранее для
 	// студента ценнее, чем лишний раз посмотреть само расписание, — ради этого
@@ -171,7 +174,7 @@ func run(log *slog.Logger, ring *logbuf.Ring, background bool) error {
 			return
 		}
 		if n > 0 {
-			log.Info("новость об изменении поставлена в очередь",
+			log.Info("новость об изменении ждёт повторной проверки",
 				"группа", groupID, "год", year, "месяц", month, "адресатов", n)
 		}
 	})

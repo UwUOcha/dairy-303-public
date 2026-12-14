@@ -40,6 +40,14 @@ const (
 
 func (f Flags) Has(x Flags) bool { return f&x != 0 }
 
+// Real — занятие действительно проводится: не окно (FlagEmpty) и не отметка
+// неучебного дня (FlagNonStudy). Только такие занятия держат «Сегодня»,
+// считаются текущей и следующей парой и попадают в сводки. Самоподготовка и
+// дистанционные занятия — настоящие: они тоже занимают время.
+//
+// То же правило на сайте — actual в assets/model.mjs.
+func (l Lesson) Real() bool { return !l.Flags.Has(FlagEmpty | FlagNonStudy) }
+
 // LessonGroup — группа, для которой опубликовано занятие преподавателя.
 type LessonGroup struct {
 	ID   int64  `json:"id"`
@@ -97,6 +105,17 @@ type Day struct {
 
 // Empty сообщает, что показывать нечего.
 func (d Day) Empty() bool { return len(d.Items) == 0 }
+
+// Free сообщает, что настоящих занятий в дне нет (см. Lesson.Real): день из
+// одних окон и отметок неучебного дня показать можно, но учиться в нём нечему.
+func (d Day) Free() bool {
+	for _, it := range d.Items {
+		if it.Real() {
+			return false
+		}
+	}
+	return true
+}
 
 // Week — учебная неделя, понедельник … суббота.
 type Week struct {

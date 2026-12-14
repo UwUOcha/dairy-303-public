@@ -36,12 +36,17 @@ const (
 	AwaitAnswer = "an"
 )
 
-// User — привязка пользователя платформы к группе и его настройки.
+// User — привязка пользователя платформы к группе или преподавателю и его
+// настройки.
 type User struct {
 	Platform   string `json:"platform"`
 	ExtID      string `json:"ext_id"`
 	GroupID    int64  `json:"group_id"`
 	SubgroupID int64  `json:"subgroup_id"`
+	// TeacherID — преподаватель, чьё расписание человек выбрал своим вместо
+	// группы. Привязки взаимоисключающие: у преподавателя GroupID и
+	// SubgroupID нулевые, а выбор группы обнуляет TeacherID.
+	TeacherID int64 `json:"teacher_id,omitempty"`
 	// TZOffset — смещение часового пояса в минутах от UTC. Нужно для
 	// «что сейчас» и для рассылок.
 	TZOffset int    `json:"tz_offset"`
@@ -81,8 +86,14 @@ type User struct {
 	LastSeen  time.Time `json:"last_seen"`
 }
 
-// Configured сообщает, довёл ли пользователь настройку до конца.
-func (u User) Configured() bool { return u.GroupID > 0 }
+// Configured сообщает, довёл ли пользователь настройку до конца: выбрал
+// группу или преподавателя.
+func (u User) Configured() bool { return u.GroupID > 0 || u.TeacherID > 0 }
+
+// IsTeacher сообщает, что человек смотрит расписание преподавателя, а не
+// группы. Если в записи каким-то образом оказались обе привязки, побеждает
+// группа: у неё есть и подгруппа, и новости о правках.
+func (u User) IsTeacher() bool { return u.GroupID == 0 && u.TeacherID > 0 }
 
 // WithDefaults проставляет настройки уведомлений незнакомому человеку.
 //
@@ -106,7 +117,7 @@ func (u User) WithDefaults(tzOffset int) User {
 }
 
 // userColumns — порядок колонок, который ждёт scanUser.
-const userColumns = `platform, ext_id, group_id, subgroup_id, tz_offset, tz_name,
+const userColumns = `platform, ext_id, group_id, subgroup_id, teacher_id, tz_offset, tz_name,
 	        notify_on, morning_on, morning_at, evening_on, evening_at,
 	        empty_on, changes_on, empty_hinted, notified_on, notified_eve_on,
 	        await, menu_sent, menu_version, created_at, last_seen`
@@ -120,7 +131,7 @@ func scanUser(s rowScanner, u *User, extra ...any) error {
 	var notify, morning, evening, empty, changes, hinted, menuSent int
 	var created, seen int64
 	dest := []any{
-		&u.Platform, &u.ExtID, &u.GroupID, &u.SubgroupID, &u.TZOffset, &u.Timezone,
+		&u.Platform, &u.ExtID, &u.GroupID, &u.SubgroupID, &u.TeacherID, &u.TZOffset, &u.Timezone,
 		&notify, &morning, &u.MorningAt, &evening, &u.EveningAt,
 		&empty, &changes, &hinted, &u.NotifiedOn, &u.NotifiedEveOn,
 		&u.Await, &menuSent, &u.MenuVersion, &created, &seen,
@@ -175,33 +186,40 @@ func (db *DB) User(ctx context.Context, platform, extID string) (User, error) {
 func (db *DB) SaveUser(ctx context.Context, u User) error {
 	now := time.Now().Unix()
 	return db.tx(ctx, func(tx *sql.Tx) error {
-		// Новости о правках адресованы группе, которая была выбрана в момент
-		// постановки сообщения в очередь. После переезда они становятся
-		// ложными, поэтому смену группы и очистку очереди делаем одной
-		// транзакцией.
-		var previousGroupID int64
+		// Новости о правках адресованы группе или преподавателю, которые были
+		// выбраны в момент постановки сообщения в очередь. После переезда они
+		// становятся ложными, поэтому смену привязки и очистку очереди делаем
+		// одной транзакцией.
+		var previousGroupID, previousTeacherID int64
 		err := tx.QueryRowContext(ctx,
-			`SELECT group_id FROM users WHERE platform = ? AND ext_id = ?`,
-			u.Platform, u.ExtID).Scan(&previousGroupID)
+			`SELECT group_id, teacher_id FROM users WHERE platform = ? AND ext_id = ?`,
+			u.Platform, u.ExtID).Scan(&previousGroupID, &previousTeacherID)
 		if err != nil && err != sql.ErrNoRows {
 			return err
 		}
 		if err == nil && previousGroupID != u.GroupID {
 			if _, err := tx.ExecContext(ctx,
-				`DELETE FROM outbox WHERE kind='change' AND platform = ? AND ext_id = ?`, u.Platform, u.ExtID); err != nil {
+				`DELETE FROM outbox WHERE kind = ? AND platform = ? AND ext_id = ?`, OutboxChange, u.Platform, u.ExtID); err != nil {
+				return err
+			}
+		}
+		if err == nil && previousTeacherID != u.TeacherID {
+			if _, err := tx.ExecContext(ctx,
+				`DELETE FROM outbox WHERE kind = ? AND platform = ? AND ext_id = ?`, OutboxTeacherChange, u.Platform, u.ExtID); err != nil {
 				return err
 			}
 		}
 
 		_, err = tx.ExecContext(ctx,
-			`INSERT INTO users(platform, ext_id, group_id, subgroup_id, tz_offset, tz_name,
+			`INSERT INTO users(platform, ext_id, group_id, subgroup_id, teacher_id, tz_offset, tz_name,
 			                   notify_on, morning_on, morning_at, evening_on, evening_at,
 			                   empty_on, changes_on, empty_hinted, await, menu_sent,
 			                   created_at, last_seen)
-			 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT(platform, ext_id) DO UPDATE SET
 			   group_id    = excluded.group_id,
 			   subgroup_id = excluded.subgroup_id,
+			   teacher_id  = excluded.teacher_id,
 			   tz_offset   = excluded.tz_offset,
  tz_name = excluded.tz_name,
 			   notify_on   = excluded.notify_on,
@@ -213,7 +231,7 @@ func (db *DB) SaveUser(ctx context.Context, u User) error {
 			   changes_on  = excluded.changes_on,
 			   await       = excluded.await,
 			   last_seen   = excluded.last_seen`,
-			u.Platform, u.ExtID, u.GroupID, u.SubgroupID, u.TZOffset, u.Timezone,
+			u.Platform, u.ExtID, u.GroupID, u.SubgroupID, u.TeacherID, u.TZOffset, u.Timezone,
 			b2i(u.Notify), b2i(u.Morning), u.MorningAt, b2i(u.Evening), u.EveningAt,
 			b2i(u.EmptyDays), b2i(u.Changes), b2i(u.EmptyHinted), u.Await, b2i(u.MenuSent),
 			now, now)
@@ -272,12 +290,12 @@ func (db *DB) UsersToNotify(ctx context.Context, utcMinute int) ([]NotifyTarget,
 	rows, err := db.r.QueryContext(ctx,
 		`SELECT `+userColumns+`, ? AS kind
 		 FROM users
-		 WHERE notify_on = 1 AND morning_on = 1 AND group_id > 0
+		 WHERE notify_on = 1 AND morning_on = 1 AND (group_id > 0 OR teacher_id > 0)
 		   AND ((? + tz_offset) % 1440 + 1440) % 1440 BETWEEN morning_at AND morning_at + ?
 		 UNION ALL
 		 SELECT `+userColumns+`, ? AS kind
 		 FROM users
-		 WHERE notify_on = 1 AND evening_on = 1 AND group_id > 0
+		 WHERE notify_on = 1 AND evening_on = 1 AND (group_id > 0 OR teacher_id > 0)
 		   AND ((? + tz_offset) % 1440 + 1440) % 1440 BETWEEN evening_at AND evening_at + ?`,
 		string(NotifyMorning), utcMinute, NotifyCatchUpMinutes, string(NotifyEvening), utcMinute, NotifyCatchUpMinutes)
 	if err != nil {

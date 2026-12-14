@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -19,6 +20,14 @@ const (
 	OutboxFeedback = "feedback"
 	// OutboxAnswer — автор ответил; сообщение едет обратно человеку.
 	OutboxAnswer = "answer"
+	// OutboxTeacherChange — поправили расписание преподавателя; едет тем, кто
+	// к нему привязан (см. teacher_changes.go). Вид отдельный от «change»:
+	// бот, который о преподавателях не знает, выбросит такое сообщение как
+	// незнакомое, а не примет за новость о группе с нулевым id.
+	OutboxTeacherChange = "teacher_change"
+	// OutboxAnnouncement — разовое объявление всем, кто пользуется ботом,
+	// готовым текстом (см. EnqueueAnnouncement).
+	OutboxAnnouncement = "announcement"
 )
 
 // OutboxItem — одно сообщение очереди.
@@ -47,7 +56,7 @@ type OutboxItem struct {
 // не новости.
 func (db *DB) EnqueueChange(ctx context.Context, groupID int64, year, month int) (int, error) {
 	now := time.Now().Unix()
-	key := fmt.Sprintf("%d:%04d-%02d", groupID, year, month)
+	key := groupChangeDedup(groupID, year, month)
 
 	days, err := db.changedDaysOfMonth(ctx, groupID, year, month)
 	if err != nil {
@@ -127,12 +136,68 @@ func (db *DB) EnqueueChange(ctx context.Context, groupID int64, year, month int)
 			}
 		}
 
+		// Правка ждёт повторной проверки (см. change_hold.go) — новые
+		// сообщения ждут её вместе с уже стоящими.
+		next := now
+		if held, err := isHeld(ctx, tx, groupHoldKey(groupID, year, month)); err != nil {
+			return err
+		} else if held {
+			next = outboxHeld
+		}
 		res, err := tx.ExecContext(ctx, `
 			INSERT OR IGNORE INTO outbox(platform, ext_id, kind, dedup_key, payload, next_try_at, created_at)
 			SELECT platform, ext_id, ?, ?, ?, ?, ?
 			FROM users
 			WHERE group_id = ? AND notify_on = 1 AND changes_on = 1`,
-			OutboxChange, key, string(payload), now, now, groupID)
+			OutboxChange, key, string(payload), next, now, groupID)
+		if err != nil {
+			return err
+		}
+		affected, err := res.RowsAffected()
+		n = int(affected)
+		return err
+	})
+	return n, err
+}
+
+// ErrAnnounced — объявление с этим ключом уже ставилось в очередь.
+var ErrAnnounced = errors.New("store: объявление с этим ключом уже разослано")
+
+// AnnouncementPayload — тело объявления: готовый текст в разметке бота, без
+// кнопок.
+type AnnouncementPayload struct {
+	Text string `json:"text"`
+}
+
+// EnqueueAnnouncement ставит объявление в очередь всем, кого бот может
+// достать, — и тем, кто выключил уведомления: объявление не рассылка
+// расписания, а разовая новость о самом боте. Не ставится только тем, кто
+// бота заблокировал: до них сообщение заведомо не дойдёт.
+//
+// Ключ делает объявление разовым навсегда: отметка о нём пишется в той же
+// транзакции, что и очередь, и повторный вызов с тем же ключом ничего не
+// ставит, даже когда первая волна давно доставлена и из очереди ушла.
+func (db *DB) EnqueueAnnouncement(ctx context.Context, key, text string) (int, error) {
+	payload, err := json.Marshal(AnnouncementPayload{Text: text})
+	if err != nil {
+		return 0, err
+	}
+	now := time.Now().Unix()
+	var n int
+	err = db.tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO meta(key, value) VALUES(?, ?)`, "announcement:"+key, fmt.Sprint(now))
+		if err != nil {
+			return err
+		}
+		if added, err := res.RowsAffected(); err != nil {
+			return err
+		} else if added == 0 {
+			return ErrAnnounced
+		}
+		res, err = tx.ExecContext(ctx, `
+			INSERT OR IGNORE INTO outbox(platform, ext_id, kind, dedup_key, payload, next_try_at, created_at)
+			SELECT platform, ext_id, ?, ?, ?, ?, ? FROM users WHERE blocked_at = 0`,
+			OutboxAnnouncement, key, string(payload), now, now)
 		if err != nil {
 			return err
 		}

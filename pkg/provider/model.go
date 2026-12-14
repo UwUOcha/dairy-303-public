@@ -10,6 +10,8 @@ type Info struct {
 	Source         string `json:"source"`
 	Timezone       string `json:"timezone"`
 	StaffDirectory bool   `json:"staff_directory"`
+	// TeacherSchedule announces the optional /v1/teacher-schedule capability.
+	TeacherSchedule bool `json:"teacher_schedule,omitempty"`
 }
 type Department struct {
 	ID   string `json:"id"`
@@ -97,6 +99,25 @@ type Snapshot struct {
 	// Visibility updates are explicit adapter decisions, e.g. after loading a duplicate group.
 	Visibility map[string]bool `json:"visibility,omitempty"`
 }
+
+// TeacherSnapshot is the complete schedule of one teacher account for an
+// inclusive range. It uses the same lesson and slot identities as group
+// snapshots. A shared lecture appears once; anchor_group_id, subgroup_id and
+// group_ids describe its audience as far as the source knows it, and the core
+// completes the audience from group snapshots by lesson ID.
+type TeacherSnapshot struct {
+	Slots     []TimeSlot `json:"slots,omitempty"`
+	TeacherID string     `json:"teacher_id"`
+	From      string     `json:"from"`
+	To        string     `json:"to"`
+	// Only complete, published snapshots are authoritative for deletions.
+	Complete      bool              `json:"complete"`
+	Status        string            `json:"status"`
+	FetchedAt     string            `json:"fetched_at"`
+	Lessons       []Lesson          `json:"lessons"`
+	GroupNames    map[string]string `json:"group_names,omitempty"`
+	SubgroupNames map[string]string `json:"subgroup_names,omitempty"`
+}
 type Directory struct {
 	Complete  bool      `json:"complete"`
 	FetchedAt string    `json:"fetched_at"`
@@ -115,4 +136,11 @@ type Service interface {
 	Catalog(context.Context) (Catalog, error)
 	Schedule(context.Context, string, string, string) (Snapshot, error)
 	Directory(context.Context) (Directory, error)
+}
+
+// TeacherScheduler is the optional teacher schedule capability. It is a
+// separate interface so existing Service implementations stay valid; the
+// handler answers not_supported for services without it.
+type TeacherScheduler interface {
+	TeacherSchedule(ctx context.Context, teacher, from, to string) (TeacherSnapshot, error)
 }

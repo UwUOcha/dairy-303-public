@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -29,9 +30,11 @@ func profileHTML(body []byte, demo bool) []byte {
 	return []byte(s)
 }
 
+// profileAssets — значки установки, которые можно взять из каталога профиля.
+var profileAssets = []string{"icon.svg", "app-icon-192.png", "app-icon-512.png", "og.png"}
+
 // Only explicit public asset names may be served from the operator's directory.
 func profileAsset(w http.ResponseWriter, r *http.Request) bool {
-	allowed := map[string]bool{"/icon.svg": true, "/app-icon-192.png": true, "/app-icon-512.png": true, "/og.png": true}
 	p := profile.Current()
 	if r.URL.Path == "/profile.css" {
 		w.Header().Set("Content-Type", "text/css")
@@ -39,7 +42,7 @@ func profileAsset(w http.ResponseWriter, r *http.Request) bool {
 		w.Write([]byte(":root { --focus-ring: " + p.Accent + "; --accent-muted: " + p.Accent + "; }"))
 		return true
 	}
-	if allowed[r.URL.Path] && p.AssetsDir != "" {
+	if slices.Contains(profileAssets, strings.TrimPrefix(r.URL.Path, "/")) && p.AssetsDir != "" {
 		path := filepath.Join(p.AssetsDir, strings.TrimPrefix(r.URL.Path, "/"))
 		if b, e := os.ReadFile(path); e == nil {
 			w.Header().Set("Content-Type", mime.TypeByExtension(filepath.Ext(path)))

@@ -267,8 +267,11 @@ func (db *DB) PurgeChangedDays(ctx context.Context, olderThan time.Duration, tod
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE
-			(key LIKE 'change_event:%' AND substr(key,-7) < substr(?,1,7))
+			((key LIKE 'change_event:%' OR key LIKE 'change_hold:%' OR key LIKE 'teacher_hold:%') AND substr(key,-7) < substr(?,1,7))
 			OR (key LIKE 'month_snapshot:%' AND substr(key,-7) < substr(?,1,7))`, today, snapshotFrom); err != nil {
+			return err
+		}
+		if err := purgeTeacherState(ctx, tx, today); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx,

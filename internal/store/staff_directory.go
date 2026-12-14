@@ -193,6 +193,9 @@ func (db *DB) SaveStaffDirectory(ctx context.Context, directory importdata.Staff
 	if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, MetaStaffSyncedAt, fmt.Sprint(fetched.Unix())); err != nil {
 		return err
 	}
+	if err := refreshTeacherBaselines(ctx, tx); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 

@@ -44,9 +44,10 @@ type ProbeTarget struct {
 // UsersToProbe отдаёт порцию адресатов площадки, которых пора проверить:
 // самых давно проверенных первыми.
 //
-// Только тех, кто довёл настройку до группы. Нажавший «старт» и ушедший в тот
-// же день ничего не рассказывает о боте — ни своим уходом, ни своей группой,
-// которой у него нет, — а обход из-за таких кратно длиннее.
+// Только тех, кто довёл настройку до группы или преподавателя. Нажавший
+// «старт» и ушедший в тот же день ничего не рассказывает о боте — ни своим
+// уходом, ни своей группой, которой у него нет, — а обход из-за таких кратно
+// длиннее.
 func (db *DB) UsersToProbe(ctx context.Context, platform string, limit int, now time.Time) ([]ProbeTarget, error) {
 	if limit <= 0 || limit > 1000 {
 		limit = 200
@@ -55,7 +56,7 @@ func (db *DB) UsersToProbe(ctx context.Context, platform string, limit int, now 
 	rows, err := db.r.QueryContext(ctx, `
 		SELECT platform, ext_id, blocked_at
 		FROM users
-		WHERE platform = ? AND group_id > 0 AND probed_at < ?
+		WHERE platform = ? AND (group_id > 0 OR teacher_id > 0) AND probed_at < ?
 		ORDER BY probed_at, ext_id
 		LIMIT ?`, platform, cutoff, limit)
 	if err != nil {
@@ -145,7 +146,7 @@ func (db *DB) blockedStats(ctx context.Context, u *UserStats) error {
 	// выглядят одинаково, а это далеко не одно и то же.
 	if err := db.r.QueryRowContext(ctx,
 		`SELECT COALESCE(SUM(blocked_at > 0), 0),
-		        COALESCE(SUM(probed_at > 0 AND group_id > 0), 0)
+		        COALESCE(SUM(probed_at > 0 AND (group_id > 0 OR teacher_id > 0)), 0)
 		 FROM users`).
 		Scan(&u.Blocked, &u.Probed); err != nil {
 		return err

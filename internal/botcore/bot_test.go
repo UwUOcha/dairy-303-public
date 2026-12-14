@@ -50,6 +50,13 @@ type fakeRasp struct {
 	count             int
 	outboxUnavailable bool
 	dayFreshness      api.Freshness
+	// dayItems — пары, которые заглушка кладёт в любой день.
+	dayItems []schedule.Item
+	// sunday — сегодня воскресенье 21 сентября, и «Сегодня» открывает
+	// понедельник, как настоящий raspd.
+	sunday bool
+	// weekMondays — с каким monday спрашивали неделю.
+	weekMondays []string
 }
 
 func key(platform, extID string) string { return platform + "|" + extID }
@@ -288,17 +295,42 @@ func newFakeRaspWithState(t *testing.T) (*api.Client, *fakeRasp) {
 		f.dayDates = append(f.dayDates, date)
 		// Сетка учебных дней есть только у сервера, поэтому слово «следующий»
 		// разворачивает он.
-		day := "2025-09-19"
-		if date == api.DateNext {
+		today, home := "2025-09-19", "2025-09-19"
+		if f.sunday {
+			today, home = "2025-09-21", "2025-09-22"
+		}
+		day := today
+		switch {
+		case date == api.DateNext:
 			day = "2025-09-20"
-		} else if date != "" && date != api.DateToday {
+		case date == api.DateHome:
+			day = home
+		case date != "" && date != api.DateToday:
 			day = date
 		}
 		writeJSON(w, api.DayResponse{
 			Freshness: f.dayFreshness,
-			Context:   api.Context{Group: f.groups[id], Today: "2025-09-19"},
-			Day:       schedule.Day{Date: day, Workday: true},
-			Prev:      "2025-09-18", Next: "2025-09-20",
+			Context:   api.Context{Group: f.groups[id], Today: today},
+			Day:       schedule.Day{Date: day, Workday: true, Items: f.dayItems},
+			Prev:      "2025-09-18", Next: "2025-09-20", Home: home,
+		})
+	})
+
+	mux.HandleFunc(api.PathWeek, func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.ParseInt(r.URL.Query().Get("group"), 10, 64)
+		f.weekMondays = append(f.weekMondays, r.URL.Query().Get("monday"))
+		today, home := "2025-09-19", "2025-09-15"
+		if f.sunday {
+			today, home = "2025-09-21", "2025-09-22"
+		}
+		monday := home
+		if m := r.URL.Query().Get("monday"); m != "" && m != api.DateHome {
+			monday = m
+		}
+		writeJSON(w, api.WeekResponse{
+			Context:    api.Context{Group: f.groups[id], Today: today},
+			Week:       schedule.Week{Monday: monday, Days: []schedule.Day{{Date: monday, Workday: true}}},
+			PrevMonday: "2025-09-08", NextMonday: "2025-09-22", ThisMonday: "2025-09-15", HomeMonday: home,
 		})
 	})
 
@@ -1401,6 +1433,30 @@ func TestChangesBackLiftsMasterSwitch(t *testing.T) {
 	}
 }
 
+// День из одних окон и отметки неучебного дня — пустой: человек, не просивший
+// писать в пустые дни, не получит утром список окон.
+func TestMorningDigestTreatsDayWithoutRealLessonsAsEmpty(t *testing.T) {
+	client, f := newFakeRaspWithState(t)
+	b := New(client, 180, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	window := item(1, 510, 605, "08:30 - 10:05", "")
+	window.Flags = schedule.FlagEmpty
+	mark := item(2, 625, 720, "10:25 - 12:00", "Неучебный день")
+	mark.Flags = schedule.FlagNonStudy
+	f.dayItems = []schedule.Item{window, mark}
+
+	d, err := b.Digest(context.Background(), store.User{GroupID: 39, TZOffset: 180}, store.NotifyMorning)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.Empty {
+		t.Fatalf("день без настоящих пар не признан пустым: %s", d.Text)
+	}
+	f.dayItems = append(f.dayItems, item(3, 740, 835, "12:20 - 13:55", "Химия"))
+	if d, err = b.Digest(context.Background(), store.User{GroupID: 39, TZOffset: 180}, store.NotifyMorning); err != nil || d.Empty {
+		t.Fatalf("день с парой признан пустым: %v %s", err, d.Text)
+	}
+}
+
 // Утреннее расписание несёт кнопку отписки, вечернее — нет: просили выключать
 // именно утреннюю рассылку, и подпись кнопки говорит ровно про неё.
 func TestMorningDigestHasUnsubscribeButton(t *testing.T) {
@@ -1715,5 +1771,95 @@ func TestTimePromptUsesInstallationTimezone(t *testing.T) {
 		if err != nil || !strings.Contains(firstText(replies), "Часовой пояс: Europe/Moscow") || strings.Contains(firstText(replies), "московское") {
 			t.Fatalf("Подсказка: %+v, %v", replies, err)
 		}
+	}
+}
+
+// «Сегодня» в воскресенье показывает понедельник и говорит об этом вслух, а
+// средняя кнопка навигации на этом экране — «Обновить», а не «Сегодня».
+func TestTodayOnSundayOpensNextStudyDay(t *testing.T) {
+	client, f := newFakeRaspWithState(t)
+	b := New(client, 180, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	handle(t, b, Update{Platform: "tg", UserID: "1", Callback: "g:39"})
+	handle(t, b, Update{Platform: "tg", UserID: "1", Callback: "s:61"})
+	f.sunday = true
+	for _, u := range []Update{
+		{Platform: "tg", UserID: "1", Text: MenuToday},
+		{Platform: "tg", UserID: "1", Text: "/today"},
+		{Platform: "tg", UserID: "1", Callback: cb(cbDay, todayArg)},
+	} {
+		f.dayDates = nil
+		rs := handle(t, b, u)
+		if len(f.dayDates) != 1 || f.dayDates[0] != api.DateHome {
+			t.Fatalf("%+v: запрошен день %v", u, f.dayDates)
+		}
+		if got := firstText(rs); !strings.Contains(got, homeShiftedNote) || !strings.Contains(got, "Понедельник, 22 сентября") {
+			t.Errorf("%+v: нет пометки или не понедельник:\n%s", u, got)
+		}
+		if middle := rs[0].Keyboard.Rows[0][1]; middle.Label != "🔄 Обновить" || middle.Data != cb(cbDay, "2025-09-22") {
+			t.Errorf("%+v: средняя кнопка %+v", u, middle)
+		}
+	}
+	// Явная дата — это явная дата: стрелкой в воскресенье попадают в него.
+	if got := firstText(handle(t, b, Update{Platform: "tg", UserID: "1", Callback: cb(cbDay, "2025-09-21")})); strings.Contains(got, homeShiftedNote) {
+		t.Errorf("пометка на явно выбранном дне:\n%s", got)
+	}
+}
+
+// Команду набирают вместо кнопки, когда кнопок внизу нет: тогда меню уходит
+// заново, хотя бот и помнит его доставленным. Нажатие кнопки меню — знак, что
+// оно на месте, и повторять его незачем.
+func TestTypedCommandResendsLostMenu(t *testing.T) {
+	client, f := newFakeRaspWithState(t)
+	b := New(client, 180, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	handle(t, b, Update{Platform: "tg", UserID: "1", Callback: "g:232"})
+	u := f.users[key("tg", "1")]
+	u.MenuVersion = MainMenu().Version()
+	f.users[key("tg", "1")] = u
+
+	menu := func(rs []Reply) (has, seen bool) {
+		for _, r := range rs {
+			if r.Menu != nil {
+				return true, r.MenuSeen
+			}
+		}
+		return false, false
+	}
+	for _, text := range []string{"/start", "/today", "/tomorrow", "/week", "/menu", "/help"} {
+		if has, seen := menu(handle(t, b, Update{Platform: "tg", UserID: "1", Text: text})); !has || seen {
+			t.Errorf("%s: меню не прислано заново (есть=%v, доставлено=%v)", text, has, seen)
+		}
+	}
+	for _, text := range []string{MenuToday, MenuWeek} {
+		if has, seen := menu(handle(t, b, Update{Platform: "tg", UserID: "1", Text: text})); has && !seen {
+			t.Errorf("%s: меню прислано повторно при нажатой кнопке меню", text)
+		}
+	}
+	// Пустой текст (стикер, фото) не роняет разбор команды.
+	handle(t, b, Update{Platform: "tg", UserID: "1", Text: "   "})
+}
+
+// «Неделя» в воскресенье — следующая неделя: нынешняя уже прошла.
+func TestWeekOnSundayOpensNextWeek(t *testing.T) {
+	client, f := newFakeRaspWithState(t)
+	b := New(client, 180, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	handle(t, b, Update{Platform: "tg", UserID: "1", Callback: "g:232"})
+	f.sunday = true
+	for _, u := range []Update{{Platform: "tg", UserID: "1", Text: MenuWeek}, {Platform: "tg", UserID: "1", Text: "/week"}} {
+		f.weekMondays = nil
+		rs := handle(t, b, u)
+		if len(f.weekMondays) != 1 || f.weekMondays[0] != api.DateHome {
+			t.Fatalf("%+v: неделя запрошена с %v", u, f.weekMondays)
+		}
+		if got := firstText(rs); !strings.Contains(got, weekShiftedNote) || !strings.Contains(got, "22") {
+			t.Errorf("%+v: нет пометки или не следующая неделя:\n%s", u, got)
+		}
+		if middle := rs[0].Keyboard.Rows[0][1]; middle.Label != "🔄 Обновить" || middle.Data != cb(cbWeek, "2025-09-22") {
+			t.Errorf("%+v: средняя кнопка %+v", u, middle)
+		}
+	}
+	// В будний день неделя прежняя и без пометки.
+	f.sunday = false
+	if got := firstText(handle(t, b, Update{Platform: "tg", UserID: "1", Text: MenuWeek})); strings.Contains(got, weekShiftedNote) {
+		t.Errorf("пометка в будний день:\n%s", got)
 	}
 }

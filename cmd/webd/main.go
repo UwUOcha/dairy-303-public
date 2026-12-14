@@ -74,7 +74,7 @@ func main() {
 			os.Exit(1)
 		}
 		go panel.Run(ctx)
-		handler = web.WithAdmin(handler, panel.SiteHandler(), socket, cfg, log)
+		handler = web.WithAdmin(ctx, handler, panel.SiteHandler(), socket, cfg, log)
 	}
 	srv := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}

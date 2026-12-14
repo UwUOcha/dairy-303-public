@@ -107,7 +107,7 @@ func TestBotKeySingletonLifecycleAndOwner(t *testing.T) {
 
 func TestBotKeyMigrationFrom12(t *testing.T) {
 	db := openTest(t)
-	if _, err := db.w.Exec(`DROP TABLE bot_api_key; DROP TABLE provider_ids; ALTER TABLE staff_accounts RENAME TO staff_apeks; ALTER TABLE staff_apeks RENAME COLUMN account_id TO apeks_id; ALTER TABLE staff_vacancies RENAME COLUMN account_id TO apeks_id; ALTER TABLE users DROP COLUMN tz_name; PRAGMA user_version=12`); err != nil {
+	if _, err := db.w.Exec(`DROP TABLE bot_api_key; DROP TABLE provider_ids; ALTER TABLE staff_accounts RENAME TO staff_apeks; ALTER TABLE staff_apeks RENAME COLUMN account_id TO apeks_id; ALTER TABLE staff_vacancies RENAME COLUMN account_id TO apeks_id; ALTER TABLE users DROP COLUMN tz_name; ALTER TABLE users DROP COLUMN teacher_id; PRAGMA user_version=12`); err != nil {
 		t.Fatal(err)
 	}
 	path := db.path

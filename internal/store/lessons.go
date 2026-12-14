@@ -171,6 +171,9 @@ func (db *DB) SaveMonth(ctx context.Context, ms importdata.MonthSchedule) (chang
 			if err := saveMonthSnapshot(ctx, tx, ms, nil, false); err != nil {
 				return err
 			}
+			if err := confirmMonth(ctx, tx, db.confirm, ms, now); err != nil {
+				return err
+			}
 			_, err := tx.ExecContext(ctx,
 				`UPDATE month_state SET fetched_at = ?, future_hash = ?, future_from = ?
 				 WHERE group_id = ? AND year = ? AND month = ?`,
@@ -225,6 +228,11 @@ func (db *DB) SaveMonth(ctx context.Context, ms importdata.MonthSchedule) (chang
 		if err := saveLessonTimes(ctx, tx, ms.LessonTimes); err != nil {
 			return err
 		}
+		// Чьи пары лежат в месяце группы до правки — до того, как их удалят.
+		teachers, err := trackTeachers(ctx, tx, ms.GroupID, ms.Year, ms.Month)
+		if err != nil {
+			return err
+		}
 
 		// Занятия, которые лента группы содержала до этого обновления: часть
 		// из них может остаться без единой ссылки и подлежит уборке.
@@ -257,6 +265,21 @@ func (db *DB) SaveMonth(ctx context.Context, ms importdata.MonthSchedule) (chang
 		if err := saveChangedDays(ctx, tx, ms.GroupID, touched, now); err != nil {
 			return err
 		}
+		if err := teachers.finish(ctx, tx, notify, today, now); err != nil {
+			return err
+		}
+		// Правка становится новостью только после повторной проверки (см.
+		// change_hold.go). Запись без новости — правка прошедших дней или
+		// первая загрузка — будущее не тронула и прежнюю правку подтверждает.
+		if notify {
+			loss := onlyLosses(touched, snapshotLessons(ms), storedRow)
+			if err := holdChange(ctx, tx, groupHoldKey(ms.GroupID, ms.Year, ms.Month), OutboxChange,
+				groupChangeDedup(ms.GroupID, ms.Year, ms.Month), now, loss, 0); err != nil {
+				return err
+			}
+		} else if err := confirmMonth(ctx, tx, db.confirm, ms, now); err != nil {
+			return err
+		}
 		_, err = tx.ExecContext(ctx,
 			`INSERT INTO month_state(group_id, year, month, content_hash, future_hash, future_from,
 			                         fetched_at, changed_at, lesson_count)
@@ -277,6 +300,17 @@ func (db *DB) SaveMonth(ctx context.Context, ms importdata.MonthSchedule) (chang
 	// Первая загрузка месяца — не «изменение расписания»: подписчикам о ней
 	// сообщать нечего. Правка целиком в прошедших днях — тоже.
 	return notify, nil
+}
+
+// confirmMonth — месяц группы пришёл без правок будущего: это повторная
+// проверка и для правки группы, и для частей правок преподавателей, которые
+// ждут эту группу. now — когда месяц получен от источника.
+func confirmMonth(ctx context.Context, tx *sql.Tx, c ChangeConfirm, ms importdata.MonthSchedule, now int64) error {
+	if err := confirmChange(ctx, tx, c, groupHoldKey(ms.GroupID, ms.Year, ms.Month), OutboxChange,
+		groupChangeDedup(ms.GroupID, ms.Year, ms.Month), now, 0); err != nil {
+		return err
+	}
+	return confirmTeachersOf(ctx, tx, c, ms.GroupID, ms.Year, ms.Month, now)
 }
 
 func saveLessonTimes(ctx context.Context, tx *sql.Tx, times []importdata.LessonTime) error {
@@ -593,7 +627,20 @@ const (
 	MetaFullSyncAt = "full_sync_at"
 	// MetaHotSyncAt — unix ts последнего прохода по «горячим» группам.
 	MetaHotSyncAt = "hot_sync_at"
+	// MetaSourceDownSince — начало отсчёта при недоступности расписания.
+	MetaSourceDownSince = "source_down_since"
 )
+
+func (db *DB) SourceDownSince(ctx context.Context) (int64, error) {
+	return db.metaUnix(ctx, MetaSourceDownSince)
+}
+
+// LatestFetch — последняя успешная загрузка расписания любой группы.
+func (db *DB) LatestFetch(ctx context.Context) (int64, error) {
+	var ts int64
+	err := db.r.QueryRowContext(ctx, "SELECT COALESCE(MAX(fetched_at), 0) FROM month_state").Scan(&ts)
+	return ts, err
+}
 
 // SaveWorkdays запоминает учебные дни недели.
 func (db *DB) SaveWorkdays(ctx context.Context, workdays map[int][]int64) error {

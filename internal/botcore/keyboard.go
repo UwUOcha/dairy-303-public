@@ -53,29 +53,83 @@ const (
 	cbFeedback   = "fb"    // попросить написать автору
 	cbShare      = "share" // прислать сообщение для пересылки друзьям
 	cbAnswer     = "ans"   // ans:<номер обращения> — ответить, только автору
+	// Преподаватель вместо группы: открыть из результатов поиска, привязать
+	// кнопкой «это я» и снять привязку, сделанную только что по ошибке.
+	cbTeacherPick  = "tc" // tc:<id преподавателя>
+	cbTeacherAdopt = "at" // at:<id преподавателя>
+	cbTeacherUndo  = "tx" // tx:<id преподавателя>
 )
 
-// Просмотр чужой группы кодируется третьей частью callback-данных: «d:<дата>»
-// — это своё расписание, «d:<дата>:<группа>» — гостевое. Дальше по цепочке
-// кнопок группа едет с каждым нажатием, поэтому листать чужую неделю можно
-// сколько угодно, а привязка остаётся своей. Никакого состояния диалога — то
-// же правило, что и с абсолютными датами.
+// Просмотр чужого расписания кодируется третьей частью callback-данных:
+// «d:<дата>» — это своё расписание, «d:<дата>:<группа>» — чужой группы,
+// «d:<дата>:t<id>» — преподавателя. Дальше по цепочке кнопок гость едет с
+// каждым нажатием, поэтому листать чужую неделю можно сколько угодно, а
+// привязка остаётся своей. Никакого состояния диалога — то же правило, что и
+// с абсолютными датами.
 
-// cbView собирает callback-данные, дописывая группу, если смотрим чужое.
-func cbView(prefix, arg string, guest int64) string {
-	if guest == 0 {
-		return cb(prefix, arg)
-	}
-	return cb(prefix, arg, strconv.FormatInt(guest, 10))
+// View — чьё расписание открыто на экране, если не своё: чужой группы или
+// преподавателя. Нулевое значение — своё.
+type View struct {
+	group, teacher int64
 }
 
-// guestRow — что предложить человеку в гостях: забрать группу себе или
-// вернуться к своей.
-func guestRow(guest int64) []Button {
-	return []Button{
-		{Label: "✅ Сделать моей", Data: cb(cbAdopt, strconv.FormatInt(guest, 10))},
-		{Label: "◀️ К своей", Data: cb(cbDay, todayArg)},
+// GroupView — расписание чужой группы.
+func GroupView(id int64) View { return View{group: id} }
+
+// TeacherView — расписание преподавателя.
+func TeacherView(id int64) View { return View{teacher: id} }
+
+// own — на экране своё расписание.
+func (v View) own() bool { return v == View{} }
+
+// teacherMark отличает id преподавателя от id группы в callback-данных.
+// Голое число остаётся группой: так продолжают работать кнопки, разосланные
+// до появления преподавателей.
+const teacherMark = "t"
+
+// arg — хвост callback-данных; пусто для своего расписания.
+func (v View) arg() string {
+	switch {
+	case v.teacher > 0:
+		return teacherMark + strconv.FormatInt(v.teacher, 10)
+	case v.group > 0:
+		return strconv.FormatInt(v.group, 10)
 	}
+	return ""
+}
+
+// parseView разбирает хвост callback-данных. Мусор в этой позиции — не повод
+// отвечать ошибкой: покажем своё расписание, это безопасный исход.
+func parseView(s string) View {
+	rest, teacher := strings.CutPrefix(s, teacherMark)
+	id, err := strconv.ParseInt(rest, 10, 64)
+	switch {
+	case err != nil || id <= 0:
+		return View{}
+	case teacher:
+		return TeacherView(id)
+	}
+	return GroupView(id)
+}
+
+// cbView собирает callback-данные, дописывая гостя, если смотрим чужое.
+func cbView(prefix, arg string, v View) string {
+	if v.own() {
+		return cb(prefix, arg)
+	}
+	return cb(prefix, arg, v.arg())
+}
+
+// guestRow — что предложить человеку в гостях: забрать расписание себе или
+// вернуться к своему. Преподавателя «забирают» словами «это я»: смотреть
+// чужое расписание вместо группы незачем, а вот самому преподавателю —
+// ровно то, ради чего он пришёл.
+func guestRow(v View) []Button {
+	adopt := Button{Label: "✅ Сделать моей", Data: cb(cbAdopt, strconv.FormatInt(v.group, 10))}
+	if v.teacher > 0 {
+		adopt = Button{Label: "✅ Это я", Data: cb(cbTeacherAdopt, strconv.FormatInt(v.teacher, 10))}
+	}
+	return []Button{adopt, {Label: "◀️ Моё расписание", Data: cb(cbDay, todayArg)}}
 }
 
 // todayArg — «сегодня» словом. Какая сегодня дата, знает raspd: у него
@@ -101,9 +155,15 @@ func parseCB(data string) (string, []string) {
 // «вперёд» срабатывала со второго раза, потому что смещение считалось от
 // сегодняшнего дня, а показанная дата успевала уехать после пропуска
 // воскресенья. С абсолютной датой каждое нажатие самодостаточно.
-func DayKeyboard(r api.DayResponse, guest int64) *Keyboard {
-	middle := Button{Label: "🔄 Сегодня", Data: cbView(cbDay, r.Today, guest)}
-	if r.Day.Date == r.Today {
+func DayKeyboard(r api.DayResponse, guest View) *Keyboard {
+	// «Сегодня» — это день, который открывает кнопка меню: в воскресенье
+	// понедельник (см. api.DayResponse.Home). Старый raspd поля не знает.
+	home := r.Home
+	if home == "" {
+		home = r.Today
+	}
+	middle := Button{Label: "🔄 Сегодня", Data: cbView(cbDay, home, guest)}
+	if r.Day.Date == home {
 		// Уже на сегодня — кнопка работает как «обновить», и подпись не должна
 		// обещать переход.
 		middle.Label = "🔄 Обновить"
@@ -118,7 +178,7 @@ func DayKeyboard(r api.DayResponse, guest int64) *Keyboard {
 			{Label: MenuWeek, Data: cbView(cbWeek, weekAnchor(r), guest)},
 		},
 	}}
-	if guest != 0 {
+	if !guest.own() {
 		k.Rows = append(k.Rows, guestRow(guest))
 	}
 	return k
@@ -129,9 +189,15 @@ func DayKeyboard(r api.DayResponse, guest int64) *Keyboard {
 func weekAnchor(r api.DayResponse) string { return r.Day.Date }
 
 // WeekKeyboard — навигация под расписанием недели.
-func WeekKeyboard(r api.WeekResponse, guest int64) *Keyboard {
-	middle := Button{Label: "🔄 Эта неделя", Data: cbView(cbWeek, r.ThisMonday, guest)}
-	if r.Week.Monday == r.ThisMonday {
+func WeekKeyboard(r api.WeekResponse, guest View) *Keyboard {
+	// «Эта неделя» — неделя дня кнопки «Сегодня» (см. DayKeyboard). Старый
+	// raspd home_monday не знает.
+	this := r.HomeMonday
+	if this == "" {
+		this = r.ThisMonday
+	}
+	middle := Button{Label: "🔄 Эта неделя", Data: cbView(cbWeek, this, guest)}
+	if r.Week.Monday == this {
 		middle.Label = "🔄 Обновить"
 	}
 	k := &Keyboard{Rows: [][]Button{
@@ -144,7 +210,7 @@ func WeekKeyboard(r api.WeekResponse, guest int64) *Keyboard {
 			{Label: "📅 День", Data: cbView(cbDay, dayAnchor(r), guest)},
 		},
 	}}
-	if guest != 0 {
+	if !guest.own() {
 		k.Rows = append(k.Rows, guestRow(guest))
 	}
 	return k
@@ -166,31 +232,39 @@ func dayAnchor(r api.WeekResponse) string {
 // Каждая строка сразу показывает текущее значение: человек видит, на какую
 // группу и подгруппу он подписан, не открывая вложенных меню.
 func SettingsKeyboard(u api.UserResponse) *Keyboard {
-	group := "не выбрана"
-	if u.Group != nil {
-		group = u.Group.Name
-	}
-	subgroup := "вся группа"
-	if u.Subgroup != nil {
-		subgroup = u.Subgroup.Name
-	}
-
 	notify := "🔕 Уведомления: выключены"
 	if u.User.Notify {
 		notify = "🔔 Уведомления: " + notifySummary(u.User)
 	}
 
-	rows := [][]Button{
-		{{Label: "🎓 Группа: " + group, Data: cbGroupEdit}},
-	}
-	// Строка появляется только у тех, у кого есть из чего выбирать: у
-	// большинства групп копии в каталоге нет, и лишний пункт с непонятным
-	// словом «копия» только мешал бы.
-	if u.GroupTwins > 1 && u.Group != nil {
-		rows = append(rows, []Button{{Label: "🔀 Копия группы: " + twinLabel(*u.Group), Data: cbTwinMen}})
+	var rows [][]Button
+	if u.User.IsTeacher() {
+		// Подгрупп и копий у преподавателя нет. Строка ведёт туда же, куда и
+		// строка группы: выбрать другое расписание можно и так, и так.
+		teacher := "не найден"
+		if u.Teacher != nil {
+			teacher = u.Teacher.Name
+		}
+		rows = append(rows, []Button{{Label: "👤 Преподаватель: " + teacher, Data: cbGroupEdit}})
+	} else {
+		group := "не выбрана"
+		if u.Group != nil {
+			group = u.Group.Name
+		}
+		subgroup := "вся группа"
+		if u.Subgroup != nil {
+			subgroup = u.Subgroup.Name
+		}
+		rows = append(rows, []Button{{Label: "🎓 Группа: " + group, Data: cbGroupEdit}})
+		// Строка появляется только у тех, у кого есть из чего выбирать: у
+		// большинства групп копии в каталоге нет, и лишний пункт с непонятным
+		// словом «копия» только мешал бы.
+		if u.GroupTwins > 1 && u.Group != nil {
+			rows = append(rows, []Button{{Label: "🔀 Копия группы: " + twinLabel(*u.Group), Data: cbTwinMen}})
+		}
+		rows = append(rows, []Button{{Label: "👥 Подгруппа: " + subgroup, Data: cbSubEdit}})
 	}
 	rows = append(rows,
-		[]Button{{Label: "👥 Подгруппа: " + subgroup, Data: cbSubEdit}},
 		[]Button{{Label: notify, Data: cbNotifyMen}},
 		// Возврат, а не «закрыть»: настройки теперь лежат внутри «Ещё», и
 		// выход из них не должен выбрасывать человека из навигации целиком.
@@ -366,6 +440,26 @@ func GroupsKeyboard(groups []store.Group, withBrowse bool) *Keyboard {
 		k.Rows = append(k.Rows, []Button{{Label: "📚 Выбрать из списка институтов", Data: cbBrowse}})
 	}
 	return k
+}
+
+// teacherRows — найденные преподаватели, по одному в строке.
+//
+// Подпись — полное имя: короткие «Пучкова А.В.» у разных людей совпадают. Если
+// совпали и полные, различаем по кафедре.
+func teacherRows(ts []store.Teacher) [][]Button {
+	seen := map[string]int{}
+	for _, t := range ts {
+		seen[t.Label()]++
+	}
+	rows := make([][]Button, 0, len(ts))
+	for _, t := range ts {
+		label := t.Label()
+		if seen[label] > 1 && len(t.Departments) > 0 {
+			label += " · " + t.Departments[0]
+		}
+		rows = append(rows, []Button{{Label: "👤 " + label, Data: cb(cbTeacherPick, strconv.FormatInt(t.ID, 10))}})
+	}
+	return rows
 }
 
 // ── страницы длинных списков ────────────────────────────────────────────────
@@ -570,7 +664,7 @@ func SubgroupsKeyboard(subs []store.Subgroup, current int64) *Keyboard {
 const changeDaysOnKeyboard = 8
 
 // ChangeDatesKeyboard — выбор дня из тех, где недавно правили расписание.
-func ChangeDatesKeyboard(dates []string, today string, groupID int64, guest int64) *Keyboard {
+func ChangeDatesKeyboard(dates []string, today string, groupID int64, guest View) *Keyboard {
 	if len(dates) > changeDaysOnKeyboard {
 		dates = dates[:changeDaysOnKeyboard]
 	}
@@ -598,7 +692,7 @@ func ChangeDatesKeyboard(dates []string, today string, groupID int64, guest int6
 //
 // «Открыть день» ведёт в обычное расписание того же дня: сравнение отвечает на
 // вопрос «что поменялось», а жить человек будет с полной версией дня.
-func ChangeDayKeyboard(date string, groupID, guest int64) *Keyboard {
+func ChangeDayKeyboard(date string, groupID int64, guest View) *Keyboard {
 	return &Keyboard{Rows: [][]Button{
 		{{Label: "📅 Открыть день", Data: cbView(cbDay, date, guest)}},
 		{{Label: "◀️ Другие изменения", Data: cb(cbChanges, strconv.FormatInt(groupID, 10))}},

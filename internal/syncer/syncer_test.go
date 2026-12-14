@@ -18,6 +18,35 @@ import (
 
 func testLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
+func TestOutageSurvivesRestartUntilScheduleRecovers(t *testing.T) {
+	s, db := testSyncer(t, newUpstream(t).URL)
+	ctx := t.Context()
+	s.sourceResult(importdata.ErrAuth)
+	s.sourceResult(context.Canceled)
+	s.sourceResult(importdata.ErrUnavailable)
+	s.sourceResult(importdata.ErrUnavailable)
+	if ts, err := db.SourceDownSince(ctx); err != nil || ts != 0 {
+		t.Fatalf("преждевременная тревога: %d %v", ts, err)
+	}
+	s.sourceResult(nil)
+	for range 3 {
+		s.sourceResult(importdata.ErrUnavailable)
+	}
+	ts, err := db.SourceDownSince(ctx)
+	must(t, err)
+	if ts == 0 {
+		t.Fatal("нет отметки о сбое")
+	}
+	restarted := New(s.client, db, s.opt, testLog())
+	if restarted.outage.since != ts {
+		t.Fatal("при перезапуске потеряно начало сбоя")
+	}
+	must(t, restarted.SyncMonth(ctx, 39, 2026, 9))
+	if ts, err := db.SourceDownSince(ctx); err != nil || ts != 0 {
+		t.Fatalf("загрузка не сняла предупреждение: %d %v", ts, err)
+	}
+}
+
 // upstream — управляемая заглушка адаптера. Пустой месяц — валидный ответ:
 // расписание на месяц может быть просто не заведено.
 type upstream struct {
@@ -385,5 +414,31 @@ func TestFullSyncWithoutCatalogDoesNotPostponeInitialImport(t *testing.T) {
 	}
 	if stamp, err := db.Meta(ctx, store.MetaFullSyncAt); err != nil || stamp != "" {
 		t.Fatalf("empty import stamped: %q %v", stamp, err)
+	}
+}
+
+func TestEnsureRangeStopsOnCallerCancel(t *testing.T) {
+	up := newUpstream(t)
+	up.gate = make(chan struct{})
+	s, _ := testSyncer(t, up.URL)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- s.EnsureRange(ctx, 39, "2026-11-30", "2026-12-06")
+	}()
+	<-up.hits
+	cancel()
+	err := <-done
+	close(up.gate)
+
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("ошибка = %v, ожидался Canceled", err)
+	}
+	if err.Error() != context.Canceled.Error() {
+		t.Errorf("дублированная ошибка %q: цикл полез во второй месяц после отмены", err.Error())
+	}
+	if extra := len(up.hits); extra != 0 {
+		t.Errorf("лишних запросов после отмены: %d", extra)
 	}
 }

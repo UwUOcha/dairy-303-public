@@ -69,9 +69,12 @@ func TestPersonalNotificationsAndNextEndToEnd(t *testing.T) {
 			}
 		}
 	}
+	// Повторная проверка: источник ещё раз отдал то же самое.
+	recheck := func() { save(false) }
 	save(false)
 	ms.Lessons[1].Classroom = "200"
 	save(true)
+	recheck()
 	if err := n.drain(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -83,13 +86,22 @@ func TestPersonalNotificationsAndNextEndToEnd(t *testing.T) {
 	if err := n.drain(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if len(sender.msgs) != 0 {
+		t.Fatalf("notification before recheck: %v", sender.msgs)
+	}
+	recheck()
+	if err := n.drain(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if len(sender.msgs) != 1 || !strings.Contains(sender.msgs[0], "305 → 412") {
 		t.Fatalf("personal summary: %v", sender.msgs)
 	}
+	// Сбой источника: правка, которую следующий же запрос откатил.
 	ms.Lessons[0].Classroom = "500"
 	save(true)
 	ms.Lessons[0].Classroom = "412"
 	save(true)
+	recheck()
 	if err := n.drain(ctx); err != nil {
 		t.Fatal(err)
 	}

@@ -6,6 +6,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/UwUOcha/dairy-303-public/internal/profile"
 )
 
 func authFixture(t *testing.T) (*DB, func(WebAuthRequest) WebAuthResponse) {
@@ -218,6 +220,71 @@ func TestWebAuthSessionSurvivesRestartAndExpires(t *testing.T) {
 		t.Fatal(err)
 	}
 	if out, err := reopened.WebAuth(context.Background(), WebAuthRequest{Op: "session", Token: token}); err != nil || out.Error != "unauthorized" {
+		t.Fatal(out, err)
+	}
+}
+
+// Блок закрывает вход в любом режиме доступа: завершает сессии и входы, не
+// даёт получить код и не стирает ни допуск, ни заметки — снятый блок
+// возвращает всё как было.
+func TestBlockedAccountCannotEnterInAnyMode(t *testing.T) {
+	previous := profile.Current()
+	defer profile.Set(previous)
+	for _, access := range []string{"allowlist", "public"} {
+		p := previous
+		p.Access = access
+		profile.Set(p)
+		db, call := authFixture(t)
+		session := noteSession(t, call, "tg", "1")
+		if out, _ := db.Notes(context.Background(), NotesRequest{Op: "save", Token: session, Date: "2026-09-07", LessonID: 1, Text: "x"}); out.Error != "" {
+			t.Fatal(out)
+		}
+		b := WebSecret()
+		pending := call(WebAuthRequest{Op: "start", Platform: "tg", Browser: b})
+		if got := call(WebAuthRequest{Op: "block", Platform: "tg", ExtID: "01"}); got.Error != "" {
+			t.Fatal(got)
+		}
+		if got := call(WebAuthRequest{Op: "session", Token: session}); got.Error != "unauthorized" {
+			t.Fatalf("%s: сессия пережила блок: %+v", access, got)
+		}
+		if got := call(WebAuthRequest{Op: "issue", Platform: "tg", ExtID: "1", Challenge: pending.Challenge}); got.Error != "blocked" {
+			t.Fatalf("%s: %+v", access, got)
+		}
+		if got := call(WebAuthRequest{Op: "bot_revoke", Platform: "tg", ExtID: "1"}); got.Error != "blocked" {
+			t.Fatalf("%s: %+v", access, got)
+		}
+		var listed, notes int
+		db.r.QueryRow(`SELECT count(*) FROM web_allowlist WHERE ext_id='1'`).Scan(&listed)
+		db.r.QueryRow(`SELECT count(*) FROM notes WHERE ext_id='1'`).Scan(&notes)
+		if listed != 1 || notes != 1 {
+			t.Fatalf("%s: блок стёр допуск или заметки: %d %d", access, listed, notes)
+		}
+		// Чужие аккаунты блок не задевает.
+		noteSession(t, call, "vk", "2")
+		if got := call(WebAuthRequest{Op: "unblock", Platform: "tg", ExtID: "1"}); got.Error != "" {
+			t.Fatal(got)
+		}
+		again := noteSession(t, call, "tg", "1")
+		if out, _ := db.Notes(context.Background(), NotesRequest{Op: "list", Token: again, From: "2026-09-07", To: "2026-09-07"}); len(out.Notes) != 1 {
+			t.Fatalf("%s: заметки не вернулись: %+v", access, out)
+		}
+		for _, bad := range []WebAuthRequest{{Op: "block", Platform: "tg", ExtID: "x"}, {Op: "block", Platform: "mail", ExtID: "1"}} {
+			if got := call(bad); got.Error != "invalid" {
+				t.Fatal(bad, got)
+			}
+		}
+	}
+}
+
+func TestBlockListMigratesFromPreviousVersion(t *testing.T) {
+	db := openTest(t)
+	if _, err := db.w.Exec(`DROP TABLE web_blocked; PRAGMA user_version = 18`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.migrate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := db.WebAuth(context.Background(), WebAuthRequest{Op: "block", Platform: "tg", ExtID: "5"}); err != nil || out.Error != "" {
 		t.Fatal(out, err)
 	}
 }

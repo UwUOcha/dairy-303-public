@@ -10,10 +10,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/UwUOcha/dairy-303-public/internal/logbuf"
+	"github.com/UwUOcha/dairy-303-public/internal/schedule"
 	"github.com/UwUOcha/dairy-303-public/internal/store"
 )
 
@@ -178,5 +180,41 @@ func TestSampleRuntime(t *testing.T) {
 	}
 	if r.GoVersion == "" || r.Sys == 0 {
 		t.Errorf("снимок рантайма неполон: %+v", r)
+	}
+}
+
+// Отметка браузера попадает в статистику того же дня по часам вуза, а
+// повтор и мусор не прибавляют посетителей.
+func TestWebVisitShowsUpInStats(t *testing.T) {
+	ts, _, _ := testServerAt(t, schedule.FixedClock(time.Date(2026, 10, 27, 12, 0, 0, 0, time.UTC)))
+	post := func(body string) int {
+		resp, err := http.Post(ts.URL+"/web-visit", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	visitor := strings.Repeat("0123456789abcdef", 2)
+	for _, want := range []struct {
+		body string
+		code int
+	}{
+		{`{"visitor":"` + visitor + `"}`, 200},
+		{`{"visitor":"` + visitor + `"}`, 200},
+		{`{"visitor":"bad"}`, 400},
+		{`not json`, 400},
+	} {
+		if code := post(want.body); code != want.code {
+			t.Fatalf("%s: %d", want.body, code)
+		}
+	}
+	var got StatsResponse
+	if code := get(t, ts, PathStats, "", &got); code != 200 {
+		t.Fatal(code)
+	}
+	v := got.Stats.Visits
+	if v.Today != 1 || v.Active3d != 1 || v.ByDay[len(v.ByDay)-1].Date != "2026-10-27" {
+		t.Fatalf("%+v", v)
 	}
 }

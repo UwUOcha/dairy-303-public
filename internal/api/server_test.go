@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -37,6 +38,13 @@ func (s *stubSync) LastError() error                                 { return s.
 
 func testServer(t *testing.T) (*httptest.Server, *store.DB, *stubSync) {
 	t.Helper()
+	return testServerAt(t, schedule.NewClock(time.UTC))
+}
+
+// testServerAt — тестовый сервер с подменёнными часами: «сегодня» у него то,
+// которое задал тест, а не день запуска.
+func testServerAt(t *testing.T, clock schedule.Clock) (*httptest.Server, *store.DB, *stubSync) {
+	t.Helper()
 	db, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -54,8 +62,9 @@ func testServer(t *testing.T) (*httptest.Server, *store.DB, *stubSync) {
 	}
 
 	sync := &stubSync{}
-	srv := httptest.NewServer(NewServer(db, sync, time.UTC, 24*time.Hour,
-		slog.New(slog.NewTextHandler(io.Discard, nil))).Handler())
+	api := NewServer(db, sync, time.UTC, 24*time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	api.clock = clock
+	srv := httptest.NewServer(api.Handler())
 	t.Cleanup(srv.Close)
 	return srv, db, sync
 }
@@ -436,6 +445,48 @@ func TestNowKeepsLessonsAndClockInUniversityTimezone(t *testing.T) {
 		_, offset := got.Now.At.Zone()
 		if offset != 9*3600 {
 			t.Fatalf("Часы и занятия в разных поясах: %+v", got.Now)
+		}
+	}
+}
+
+func TestCallerCancelDoesNotLogServerErrors(t *testing.T) {
+	db, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if err := db.SaveGroupTree(context.Background(), importdata.GroupTree{
+		Departments: []importdata.Department{{ID: 10, Name: "Учебный факультет"}},
+		Groups:      []importdata.Group{{ID: 39, Name: "ГР-22", DepartmentID: 10, Course: 2, Active: true}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var logs bytes.Buffer
+	sync := &stubSync{ensueErr: context.Canceled}
+	srv := NewServer(db, sync, time.UTC, 24*time.Hour, slog.New(slog.NewTextHandler(&logs, nil)))
+	h := srv.Handler()
+
+	for _, path := range []string{
+		PathWeek + "?group=39&monday=2026-11-30",
+		PathSubgroups + "?group=39",
+	} {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		req := httptest.NewRequest("GET", path, nil).WithContext(ctx)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+	}
+
+	if got := logs.String(); got != "" {
+		t.Errorf("отмена запроса клиентом не должна писать ошибки/предупреждения в журнал: %s", got)
+	}
+	if got := (&bytes.Buffer{}); got != nil {
+		// Убедимся, что сама fail не логирует context.Canceled как 500.
+		srv2 := NewServer(db, sync, time.UTC, 24*time.Hour, slog.New(slog.NewTextHandler(got, nil)))
+		srv2.fail(httptest.NewRecorder(), http.StatusInternalServerError, context.Canceled)
+		if strings.Contains(got.String(), "level=ERROR") {
+			t.Errorf("fail залогировала отмену как ERROR 500: %s", got.String())
 		}
 	}
 }

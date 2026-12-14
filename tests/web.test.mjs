@@ -9,6 +9,7 @@ import vm from "node:vm";
 import * as model from "../internal/web/assets/model.mjs";
 import { revisionRows } from "../internal/web/assets/revisions.mjs";
 import { createData, requestGroupWeek } from "../internal/web/assets/data.mjs";
+import * as notesModule from "../internal/web/assets/notes.mjs";
 import {
   parseClassroom,
   nearbyLessons,
@@ -559,6 +560,9 @@ async function appHarness({
   clockMinute = model.minutesNow,
   dateNow = model.today,
   offline = false,
+  phone = false,
+  account = null,
+  sourceStatus = null,
 } = {}) {
   const timers = [];
   const listeners = {},
@@ -626,6 +630,7 @@ async function appHarness({
     HISTORY_KEY,
     revisionRows,
     requestGroupWeek,
+    ...notesModule,
     revisionSummary,
     createData: (options) => {
       const data = createData({ ...options, isOnline: () => !offline });
@@ -652,7 +657,7 @@ async function appHarness({
     setInterval: (callback, ms) => { timers.push({ callback, ms }); return timers.length; },
     localStorage: storage,
     location,
-    matchMedia: () => ({ matches: false, addEventListener() {} }),
+    matchMedia: (query) => ({ matches: phone && query === "(max-width: 650px)", addEventListener() {} }),
     history: {
       replaceState(_, __, url) {
         location.search = url.search;
@@ -676,6 +681,10 @@ async function appHarness({
     navigator: {},
     AbortController,
     fetch: async (url) => {
+      if (sourceStatus && url === "/api/source/status")
+        return { ok: true, status: 200, json: async () => sourceStatus };
+      if (account && url === "/auth/me")
+        return { ok: true, status: 200, json: async () => account };
       throw new Error("сеть на первой отрисовке: " + url);
     },
     initPlatform: async () => {},
@@ -710,9 +719,37 @@ async function appHarness({
   };
   return { element, click, tools, storage, listeners, location, viewport, timers };
 }
+test("Сбой источника: таймер по часам сервера, сохранённая неделя и восстановление", async () => {
+  const demo = createData({ demo: true });
+  const sourceStatus = { now: 1000000, down_since: 1000000 - 30 * 3600 - 12 * 60 };
+  const app = await appHarness({
+    demo: false, phone: true, profile: { source_name: "Учебный отдел" },
+    query: "?group=39", freshness: { stale: true }, sourceStatus,
+    extra: {
+      "/schedule/week": async params => ({ ...await demo.request("/schedule/week", params), stale: true }),
+      "/groups/subgroups": params => demo.request("/groups/subgroups", params),
+    },
+  });
+  const html = () => app.element("#app").innerHTML;
+  assert.match(html(), /Источник недоступен: Учебный отдел/);
+  assert.match(html(), /1 д 6 ч 12 мин/);
+  assert.doesNotMatch(html(), /Данные давно не обновлялись|Не получилось загрузить/);
+  assert.ok(app.tools.get("read_schedule_week").execute({}).week);
+  const tick = async () => {
+    app.timers.find(t => t.ms === 60000).callback();
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  sourceStatus.now += 60;
+  await tick();
+  assert.equal(app.element("#outage-duration").textContent, "1 д 6 ч 13 мин");
+  sourceStatus.down_since = 0;
+  await tick();
+  assert.doesNotMatch(html(), /Источник недоступен|outage-duration/);
+  assert.match(html(), /Данные давно не обновлялись/);
+});
 test("application opens a real week and navigates comparison, teachers, statistics and settings", async () => {
   const app = await appHarness();
-  assert.match(app.element("#app").innerHTML, /Всё по расписанию/);
+  assert.match(app.element("#app").innerHTML, /<h1 class="sr-only">Расписание · ГР-22<\/h1>/);
   const reader = app.tools.get("read_schedule_week");
   assert.ok(reader);
   assert.equal(reader.execute({}).group.id, 39);
@@ -720,18 +757,20 @@ test("application opens a real week and navigates comparison, teachers, statisti
   // Пустые слоты до первой пары видны в сетке недели и в списке дня.
   assert.match(app.element("#app").innerHTML, /slot-free lead/);
   await app.click({ action: "view", view: "day" });
-  await app.click({
-    action: "day",
-    date: model.shift(model.monday(model.today()), 1),
-  });
+  // «День» открывает ближайший учебный день, а в выходные или после последней
+  // пары недели это уже следующая неделя. Вторник берём из той недели, что на
+  // экране: вторник текущей там просто не нарисован, и тест падал по воскресеньям.
+  const shown = app.element("#app").innerHTML.match(/data-action="day" data-date="(\d{4}-\d{2}-\d{2})"/);
+  assert.ok(shown, "в виде «День» нет вкладок дней недели");
+  await app.click({ action: "day", date: model.shift(model.monday(shown[1]), 1) });
   assert.match(app.element("#app").innerHTML, /slot-free lead/);
   await app.click({ action: "view", view: "week" });
   await app.click({ route: "compare" });
-  assert.match(app.element("#app").innerHTML, /proximity-card/);
+  assert.match(app.element("#app").innerHTML, /meeting-slot/);
   await app.click({ action: "compare-mode", mode: "breaks" });
   assert.match(app.element("#app").innerHTML, /мин после пар/);
-  await app.click({ action: "compare-mode", mode: "free" });
-  assert.match(app.element("#app").innerHTML, /meeting-slot/);
+  await app.click({ action: "compare-mode", mode: "nearby" });
+  assert.match(app.element("#app").innerHTML, /proximity-card/);
   await app.click({ route: "teachers" });
   assert.match(app.element("#app").innerHTML, /Соколова/);
   await app.click({ action: "teacher", id: "1" });
@@ -768,7 +807,9 @@ test("revision mode shows both sides, unchanged context, navigation and original
   assert.match(app.element("#detail").innerHTML, /Было до правки/);
   await app.click({ action: "revision-step", step: "1" });
   assert.match(app.element("#app").innerHTML, /Предыдущие изменения/);
-  assert.match(app.element("#app").innerHTML, /#102/);
+  assert.match(app.element("#app").innerHTML, /value="102" selected/);
+  // Служебный номер записи человеку ничего не говорит — версия подписана временем.
+  assert.doesNotMatch(app.element("#app").innerHTML, /#102/);
   await app.click({ action: "revision-latest" });
   assert.match(app.element("#app").innerHTML, /Последние изменения/);
   await app.click({ action: "view", view: "day" });
@@ -787,7 +828,7 @@ test("subgroup cards and details use the correct suffix even when upstream label
       return r;
     },
   });
-  assert.match(app.element("#app").innerHTML, /Лабораторная · ГР-22\/1/);
+  assert.match(app.element("#app").innerHTML, /<span class="lesson-type">Лабораторная<\/span><span class="lesson-subgroup">ГР-22\/1<\/span>/);
   const l = model
     .items(app.tools.get("read_schedule_week").execute({}).week)
     .find((l) => l.subgroup_id);
@@ -804,15 +845,16 @@ test("subgroup cards and details use the correct suffix even when upstream label
 test("incomplete schedules still show location evidence but never promise a shared break", async () => {
   const app = await appHarness({ freshness: { missing: true, stale: true } });
   await app.click({ route: "compare" });
+  assert.doesNotMatch(app.element("#app").innerHTML, /data-action="meeting"/);
+  assert.match(app.element("#app").innerHTML, /data-mode="nearby"/);
+  await app.click({ action: "compare-mode", mode: "breaks" });
+  assert.doesNotMatch(app.element("#app").innerHTML, /data-action="meeting"/);
+  await app.click({ action: "compare-mode", mode: "nearby" });
   assert.match(app.element("#app").innerHTML, /proximity-card/);
   assert.match(
     app.element("#app").innerHTML,
     /Совпадение места может быть неактуально/,
   );
-  await app.click({ action: "compare-mode", mode: "breaks" });
-  assert.doesNotMatch(app.element("#app").innerHTML, /data-action="meeting"/);
-  await app.click({ action: "compare-mode", mode: "free" });
-  assert.doesNotMatch(app.element("#app").innerHTML, /data-action="meeting"/);
 });
 test("a shared date link opens that day and stays in the address bar", async () => {
   const date = model.shift(model.monday(model.today()), 1);
@@ -827,12 +869,14 @@ test("a shared date link opens that day and stays in the address bar", async () 
   assert.doesNotMatch(junk.element("#app").innerHTML, /day-tabs/);
 });
 test("server history preserves empty to filled to empty on first visit", async () => {
-  const date = model.monday(model.today()), l = {...lesson(510,605), date};
+  // Среда с парами впереди: в выходные вид «Неделя» сам уходит на следующую
+  // неделю, а тест не должен зависеть от дня запуска.
+  const now = () => "2026-09-09", date = model.monday(now()), l = {...lesson(510,605), date};
   const revisions = [
     {id:2, created_at:new Date().toISOString(), before_at:new Date(Date.now()-3600000).toISOString(), before:[l], after:[]},
     {id:1, created_at:new Date(Date.now()-3600000).toISOString(), before_at:new Date(Date.now()-7200000).toISOString(), before:[], after:[l]},
   ];
-  const app = await appHarness({extra:{"/changes/history": p => p.id ? revisions.find(r=>r.id===p.id) : {revisions}}});
+  const app = await appHarness({dateNow: now, clockMinute: () => 480, extra:{"/changes/history": p => p.id ? revisions.find(r=>r.id===p.id) : {revisions}}});
   await app.click({action:"revisions-toggle"});
   assert.match(app.element("#app").innerHTML, /− Было/);
   await app.click({action:"revision-step",step:"1"});
@@ -847,13 +891,17 @@ test("history errors are retryable and empty history labels the live schedule", 
   assert.doesNotMatch(app.element("#app").innerHTML, /data-action="lesson"/);
   fail=false;
   await app.click({action:"revisions-reload"});
-  assert.match(app.element("#app").innerHTML, /Пока без снимков правок/);
+  assert.match(app.element("#app").innerHTML, /Пока без правок/);
   assert.match(app.element("#app").innerHTML, /data-action="lesson"/);
 });
 
 test("the session screen appears only when there is a session, and lists it in order", async () => {
   assert.equal(model.sessionKind("Экз"), "Экзамен");
   assert.equal(model.sessionKind("Диф. зач"), "Дифзачёт");
+  assert.equal(model.sessionKind("КР"), "Контрольная");
+  assert.equal(model.sessionKind("Контрольная работа"), "Контрольная");
+  assert.equal(model.sessionKind("КурсП"), "Курсовая");
+  assert.equal(model.sessionKind("КрП"), "");
   assert.equal(model.sessionKind("Лек"), "");
   assert.equal(model.sessionKind("Инд"), "");
   assert.equal(model.daysUntil("2026-09-10", "2026-09-07"), 3);
@@ -890,6 +938,28 @@ test("the session screen appears only when there is a session, and lists it in o
   // Вне сессии блок исчезает целиком, а не висит пустым.
   const quiet = await appHarness({ extra: { "/schedule/exams": {} } });
   assert.doesNotMatch(quiet.element("#app").innerHTML, /session-banner/);
+
+  // Контрольная работа (КР) также попадает в плашку и список сессии.
+  const withTest = await appHarness({
+    extra: {
+      "/schedule/exams": {
+        items: [
+          {
+            id: 77,
+            date: "2026-09-12",
+            minute_from: 615,
+            minute_to: 705,
+            discipline: "История медицины",
+            class_type: "КР",
+            classroom: "305",
+          },
+        ],
+      },
+    },
+  });
+  assert.match(withTest.element("#app").innerHTML, /session-banner/);
+  assert.match(withTest.element("#app").innerHTML, /Контрольная/);
+  assert.match(withTest.element("#app").innerHTML, /История медицины/);
 });
 test("group selection, favorites and view changes persist; production does not open fictional schedule", async () => {
   const app = await appHarness();
@@ -909,8 +979,101 @@ test("group selection, favorites and view changes persist; production does not o
     262,
   );
   const live = await appHarness({ demo: false });
-  assert.match(live.element("#app").innerHTML, /Найти мою группу/);
+  assert.match(live.element("#app").innerHTML, /Найдите свою группу/);
   assert.equal(live.tools.get("read_schedule_week").execute({}).week, null);
+});
+
+test("welcome page picks a theme and a group without opening the picker", async () => {
+  const searches = [];
+  const app = await appHarness({
+    demo: false,
+    extra: {
+      "/groups/search": (params) => {
+        searches.push(params.q);
+        return { groups: [{ id: 262, name: "<b>ЛД-21</b>", department: "Лечебный", course: 2 }] };
+      },
+    },
+  });
+  const page = app.element("#app").innerHTML;
+  for (const theme of ["system", "light", "dark", "night"])
+    assert.match(page, new RegExp(`id="welcome-theme-${theme}"`));
+  // Отметку темы ставит не разметка, а синхронизация: иначе смена темы
+  // перерисовала бы страницу и стёрла набранный поиск.
+  assert.equal(app.element("#welcome-theme-system").checked, true);
+  await app.listeners.change({ target: { name: "welcome-theme", value: "night" } });
+  assert.equal(app.element("root").dataset.theme, "night");
+  assert.equal(app.element("#welcome-theme-night").checked, true);
+  assert.equal(app.element("#welcome-theme-system").checked, false);
+  assert.equal(app.element("#theme-select").value, "night");
+  assert.equal(app.element("#app").innerHTML, page);
+  await app.listeners.change({ target: { name: "welcome-theme", value: "garbage" } });
+  assert.equal(JSON.parse(app.storage.getItem("mp.preferences.v1")).theme, "night");
+
+  app.listeners.input({ target: { id: "welcome-search", value: "  " } });
+  assert.equal(app.element("#welcome-results").innerHTML, "");
+  app.listeners.input({ target: { id: "welcome-search", value: "лд" } });
+  app.listeners.input({ target: { id: "welcome-search", value: "лд-2" } });
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.deepEqual(searches, ["лд-2"]);
+  const results = app.element("#welcome-results").innerHTML;
+  assert.match(results, /data-action="welcome-group" data-id="262"/);
+  assert.match(results, /&lt;b&gt;ЛД-21/);
+  assert.equal(app.element("#picker").open, false);
+
+  await app.click({ action: "welcome-group", id: "262" });
+  const saved = JSON.parse(app.storage.getItem("mp.preferences.v1"));
+  assert.equal(saved.group, 262);
+  assert.equal(saved.homeGroup.id, 262);
+  assert.equal(saved.theme, "night");
+});
+
+test("first visit after bot login asks only for a theme", async () => {
+  // Закрытый сайт ходит в сеть; неделю отдаёт демо-источник.
+  const demo = createData({ demo: true });
+  const extra = Object.fromEntries(["/schedule/week", "/groups/subgroups"]
+    .map(path => [path, params => demo.request(path, params)]));
+  // Вход ведёт на адрес своей группы — так же, как auth.js после кода.
+  const app = await appHarness({
+    extra,
+    demo: false,
+    profile: { beta: true },
+    account: { group_id: 39, subgroup_id: 0 },
+    query: "?group=39&subgroup=0",
+  });
+  const page = app.element("#app").innerHTML;
+  assert.match(page, /Группу взяли из настроек бота/);
+  assert.match(page, /id="welcome-theme-night"/);
+  assert.doesNotMatch(page, /Найдите свою группу/);
+  await app.listeners.change({ target: { name: "welcome-theme", value: "night" } });
+  assert.equal(app.element("root").dataset.theme, "night");
+  assert.equal(app.element("#app").innerHTML, page);
+
+  await app.click({ action: "theme-step-done" });
+  assert.doesNotMatch(app.element("#app").innerHTML, /Группу взяли из настроек бота|Не получилось загрузить/);
+  assert.match(app.element("#app").innerHTML, /data-action="calendar-open"/);
+  const saved = JSON.parse(app.storage.getItem("mp.preferences.v1"));
+  assert.equal(saved.group, 39);
+  assert.equal(saved.theme, "night");
+
+  // Следующий заход в этот браузер открывает расписание сразу.
+  const again = await appHarness({
+    extra,
+    demo: false,
+    profile: { beta: true },
+    account: { group_id: 39, subgroup_id: 0 },
+    saved: app.storage,
+  });
+  assert.doesNotMatch(again.element("#app").innerHTML, /Группу взяли из настроек бота|Не получилось загрузить/);
+
+  // Ссылка на чужую группу ведёт к расписанию, а не к выбору темы.
+  const shared = await appHarness({
+    extra,
+    demo: false,
+    profile: { beta: true },
+    account: { group_id: 39, subgroup_id: 0 },
+    query: "?group=262",
+  });
+  assert.doesNotMatch(shared.element("#app").innerHTML, /Группу взяли из настроек бота|Не получилось загрузить/);
 });
 
 test("day tabs start adjacent weeks on Monday and return to today", async () => {
@@ -1065,7 +1228,7 @@ test("the subject screen opens from a lesson, keeps the link and returns to the 
   // Ссылкой делятся уже с найденным идентификатором.
   assert.match(app.location.search, /subject=\d+/);
   await app.click({ action: "schedule-back" });
-  assert.match(app.element("#app").innerHTML, /Всё по расписанию/);
+  assert.match(app.element("#app").innerHTML, /<h1 class="sr-only">Расписание · ГР-22<\/h1>/);
   assert.doesNotMatch(app.location.search, /subject=/);
   // Из статистики — тот же экран.
   await app.click({ route: "stats" });
@@ -1288,7 +1451,7 @@ test("subject failures distinguish missing subjects from server failures and ret
 test("subject navigation and browser back restore the right screen and semester", async () => {
   const app = await appHarness({ query: "?group=39&subject=2&subject_date=2027-02-01" });
   await app.click({ route: "schedule" });
-  assert.match(app.element("#app").innerHTML, /Всё по расписанию/);
+  assert.match(app.element("#app").innerHTML, /<h1 class="sr-only">Расписание · ГР-22<\/h1>/);
   assert.doesNotMatch(app.location.search, /subject/);
   app.location.search = "?group=39&week=2026-08-31&subject=2&subject_date=2026-09-01";
   await app.listeners["window:popstate"]();
@@ -1463,9 +1626,9 @@ test("latest revision follows refresh while an explicitly selected archive stays
 });
 
 test("late history response cannot replace a newly selected week", async () => {
-  const week=model.monday(model.today()),stamp=new Date().toISOString();
+  const now=()=>"2026-09-09",week=model.monday(now()),stamp=new Date().toISOString();
   let release;
-  const app=await appHarness({extra:{"/changes/history":p=>{
+  const app=await appHarness({dateNow:now,clockMinute:()=>480,extra:{"/changes/history":p=>{
     if(p.monday===week && !p.id)return new Promise(r=>{release=r});
     return p.id ? {id:2,created_at:stamp,before_at:stamp,before:[],after:[]} : {revisions:[{id:2,created_at:stamp,before_at:stamp}]};
   }}});
@@ -1606,6 +1769,28 @@ test("mirrored nearby matches are one opportunity with both pieces of evidence",
   assert.equal(grouped.filter(m=>m.sharedLesson).length,2);
 });
 
+// Ядро присылает правки готовыми (schedule.Diff): сайт их не пересчитывает,
+// даже если сам сравнил бы версии иначе.
+test("revision patch and summary follow the core's changes instead of recomputing them", () => {
+  const a = lesson(510,605,{id:1,classroom:"к. 1/411"}), b = lesson(625,720,{id:2});
+  const moved = {...b,classroom:"к. 3/210"};
+  // Без лишних полей: так занятие приходит из Go, где пустые поля опущены.
+  const { staff, ...bare } = moved;
+  const revision = {before:[a,b], after:[moved], changes:[
+    {kind:"removed", before:a, after:null},
+    {kind:"updated", before:b, after:bare, fields:["classroom"]},
+  ]};
+  const rows = revisionRows(revision);
+  assert.deepEqual(rows.map(l=>[l.id,l.revisionKind]), [[1,"removed"],[2,"removed"],[2,"added"]]);
+  const summary = revisionSummary(revision);
+  assert.equal(summary.length, 2);
+  assert.ok(summary[0].includes("отменено") && summary[0].includes("Начало дня теперь в 10:25"));
+  assert.ok(summary[1].includes("→ к. 3/210"));
+  // Ядро не нашло правок — их нет, хотя тема и поменялась.
+  assert.deepEqual(revisionSummary({before:[a],after:[{...a,topic:"Новая тема",classroom:"к. 9"}],changes:[]}),[]);
+  assert.ok(revisionRows({before:[a],after:[{...a,classroom:"к. 9"}],changes:[]}).every(l=>l.revisionKind==="unchanged"));
+});
+
 test("revision summary explains a later start and changed room; topic-only edits stay silent", () => {
   const a=lesson(510,605,{classroom:"к. 1/411"});
   const b=lesson(625,720,{id:2,classroom:"к. 1/412"});
@@ -1616,17 +1801,36 @@ test("revision summary explains a later start and changed room; topic-only edits
 });
 
 test("clock refresh updates the countdown without fetching data or replacing the app", async () => {
-  let minute=600, requests=0;
-  const app=await appHarness({clockMinute:()=>minute,transform:r=>{
-    requests++;
-    return {...r,week:{monday:model.monday(model.today()),days:[{date:model.today(),items:[lesson(590,610,{date:model.today(),discipline:"Пара сейчас"})]}]}};
-  }});
-  const original=app.element("#app").innerHTML, count=requests;
-  minute=601;
-  app.timers.find(t=>t.ms===60000).callback();
-  assert.match(app.element(".focus-card").outerHTML,/Ещё 9 мин/);
-  assert.equal(requests,count);
-  assert.equal(app.element("#app").innerHTML,original);
+  const date = "2026-09-14";
+  let minute = 600, requests = 0;
+  const fixture = { days: [{ date, items: [lesson(590, 610, { date, discipline: "Пара сейчас", classroom: "к. 1/210" })] }], grid: demoGrid };
+  const app = await appHarness({
+    dateNow: () => date,
+    clockMinute: () => minute,
+    transform: r => {
+      requests++;
+      return { ...r, week: { monday: model.monday(date), days: fixture.days } };
+    },
+    extra: { "/schedule/upcoming": fixture },
+  });
+  const original = app.element("#app").innerHTML, count = requests;
+  assert.match(original, /Сейчас · ещё 10 мин/);
+  assert.match(original, /lesson-now-badge[^>]*>.*Ещё 10 мин/);
+  minute = 601;
+  app.timers.find(t => t.ms === 60000).callback();
+  assert.match(app.element(".my-day").outerHTML, /Сейчас · ещё 9 мин/);
+  assert.equal(requests, count);
+  assert.equal(app.element("#app").innerHTML, original);
+
+  // В виде «День» живой отсчёт обновляется в строке .day-live.
+  await app.click({ action: "view", view: "day" });
+  const dayOriginal = app.element("#app").innerHTML;
+  assert.match(dayOriginal, /class="day-live [^"]*is-now"/);
+  assert.match(dayOriginal, /Сейчас · ещё 9 мин/);
+  minute = 605;
+  app.timers.find(t => t.ms === 60000).callback();
+  assert.match(app.element(".day-live").outerHTML, /Сейчас · ещё 5 мин/);
+  assert.equal(app.element("#app").innerHTML, dayOriginal);
 });
 
 test("cold offline startup restores a saved subgroup week without any network", async () => {
@@ -1743,8 +1947,8 @@ test("my day opens a future week and explains missing coverage and failed search
     days:[{date:next,missing:true,items:[lesson(625,720,{date:next})]}],grid:demoGrid,
   }}});
   assert.match(app.element("#app").innerHTML,/Расписание загружено частично/);
-  assert.match(app.element("#app").innerHTML,new RegExp(`data-action="calendar"[^>]*data-date="${next}"`));
-  await app.click({action:"calendar",date:next});
+  assert.match(app.element("#app").innerHTML,new RegExp(`data-action="open-day"[^>]*data-date="${next}"`));
+  await app.click({action:"open-day",date:next});
   assert.equal(new URLSearchParams(app.location.search).get("date"),next);
   assert.match(app.element("#app").innerHTML,/class="day-tabs"/);
   const empty=await appHarness({extra:{"/schedule/upcoming":{days:[],missing:true}}});
@@ -1771,7 +1975,9 @@ test("the day view skips a finished today to the next study day, across weeks to
   let app=await appHarness({dateNow:()=>now,clockMinute:()=>minute});
   await app.click({action:"view",view:"day"});
   assert.equal(date(),"2026-09-10");
-  assert.match(app.element("#app").innerHTML,/class="my-day"/);
+  // Открытый день сам называет себя; карточка «Мой день» его не дублирует.
+  assert.match(app.element("#app").innerHTML,/<div class="day-summary"><h2>Завтра, 10 сентября<\/h2>/);
+  assert.doesNotMatch(app.element("#app").innerHTML,/<section class="my-day/);
   assert.doesNotMatch(app.element("#app").innerHTML,/data-action="today"/);
   // Выбранный руками день остаётся, даже если он прошёл.
   await app.click({action:"day",date:"2026-09-09"});
@@ -1785,7 +1991,7 @@ test("the day view skips a finished today to the next study day, across weeks to
   await app.click({action:"view",view:"day"});
   assert.equal(date(),"2026-09-14");
   assert.equal(new URLSearchParams(app.location.search).get("week"),"2026-09-14");
-  assert.match(app.element("#app").innerHTML,/class="my-day"/);
+  assert.match(app.element("#app").innerHTML,/<div class="day-summary"><h2>Понедельник, 14 сентября<\/h2>/);
   // Ссылка на конкретный день открывает именно его.
   const shared=await appHarness({dateNow:()=>now,clockMinute:()=>minute,query:"?group=39&date=2026-09-10"});
   assert.equal(new URLSearchParams(shared.location.search).get("date"),"2026-09-10");
@@ -1826,8 +2032,10 @@ test("daily composition groups class types, counts unknown times and ignores non
 });
 
 test("next day shows its composition without expanding details or suggesting building transfers", async () => {
-  const date=model.shift(model.today(),1);
-  const app=await appHarness({extra:{"/schedule/upcoming":{days:[{date,items:[
+  // Суббота, а пары завтра: воскресенья нет в сетке, поэтому сводка полная.
+  // С реальной датой тест зависел от дня недели и в будни падал.
+  const now=()=>"2026-09-12",date=model.shift(now(),1);
+  const app=await appHarness({dateNow:now,extra:{"/schedule/upcoming":{days:[{date,items:[
     lesson(510,605,{date,class_type:"Лекция",classroom:"к. 1/210"}),
     lesson(625,720,{id:2,date,class_type:"Семинар",classroom:"к. 3/210"}),
     lesson(740,835,{id:3,date,class_type:"<img src=x>",classroom:"к. 1/210"}),
@@ -1844,7 +2052,7 @@ test("installation mark and university render safely in desktop and mobile navig
   const app = await appHarness({ profile: { app_name: "Учебный портал", university: "Другой <вуз>", web_mark: "<У>" } });
   const html = app.element("#app").innerHTML;
   assert.equal((html.match(/class="brand-symbol">&lt;У&gt;/g) || []).length, 2);
-  assert.match(html, /class="breadcrumb">Другой &lt;вуз&gt;/);
+  assert.match(html, /<small>РАСПИСАНИЕ Другой &lt;вуз&gt;<\/small>/);
   assert.doesNotMatch(html, /class="brand-symbol">м\./);
 });
 
@@ -1907,7 +2115,37 @@ test("both comparison groups start loading before either week returns", async ()
   await new Promise(resolve => setImmediate(resolve));
   try { assert.equal(new Set(started).size, 2); }
   finally { gate.resolve(); await loading; }
-  assert.match(slow.element("#app").innerHTML, /proximity-card/);
+  assert.match(slow.element("#app").innerHTML, /meeting-slot/);
+});
+
+test("compare hides empty subgroup selects, handles past free week cleanly and prepares a meeting invite", async () => {
+  const noSubgroups = await appHarness({
+    hash: "#compare",
+    extra: { "/groups/subgroups": () => ({ subgroups: [] }) },
+    transform: (r) => ({ ...r, subgroups: [] }),
+  });
+  let html = noSubgroups.element("#app").innerHTML;
+  assert.doesNotMatch(html, /id="subgroup"|id="compare-subgroup"/);
+  const slot = html.match(/data-action="meeting" data-date="([^"]+)" data-from="(\d+)" data-to="(\d+)"(?: data-place="([^"]+)" data-meeting-kind="([^"]+)")?/);
+  assert.ok(slot, "должен быть хотя бы один слот встречи");
+  await noSubgroups.click({
+    action: "meeting",
+    date: slot[1],
+    from: slot[2],
+    to: slot[3],
+    ...(slot[4] ? { place: slot[4], meetingKind: slot[5] } : {}),
+  });
+  const detailHtml = noSubgroups.element("#detail").innerHTML;
+  assert.match(detailHtml, /Поделиться приглашением/);
+  const invite = detailHtml.match(/data-invite="([^"]+)"/);
+  assert.ok(invite && invite[1].includes("Встретимся?"));
+  await noSubgroups.click({ action: "share-meeting", invite: invite[1] });
+  assert.match(noSubgroups.element("#detail").innerHTML, /Встретимся\?/);
+  // Прошедшая неделя в режиме «Свободное время» не показывает чужую заглушку «Совпадений места пока нет».
+  await noSubgroups.click({ action: "prev" });
+  html = noSubgroups.element("#app").innerHTML;
+  assert.match(html, /comparison-past" open/);
+  assert.doesNotMatch(html, /Совпадений места пока нет/);
 });
 
 test("typing while departments load retains both search results and institute choices", async () => {
@@ -1979,6 +2217,11 @@ test("upcoming preview opens the right date when another week reuses lesson IDs"
       lesson(740,835,{id:2,date,class_type:"Лабораторная"}),
     ]}], grid: demoGrid} },
   });
+  // В воскресенье вид «Неделя» сам открывает следующую неделю — возвращаемся
+  // к прошедшей, где понедельника из сводки в сетке нет.
+  assert.equal(new URLSearchParams(app.location.search).get("week"), date);
+  await app.click({action:"prev"});
+  assert.equal(new URLSearchParams(app.location.search).get("week"), "2026-09-07");
   const card = app.element("#app").innerHTML.match(/<section class="my-day"[\s\S]*?<\/section>/)[0];
   assert.match(card, /2 лабораторные/);
   assert.equal((card.match(/data-action="upcoming-lesson"/g) || []).length, 2);
@@ -1988,12 +2231,14 @@ test("upcoming preview opens the right date when another week reuses lesson IDs"
   assert.match(app.element("#detail").innerHTML, /14 сентября/);
   assert.doesNotMatch(app.element("#detail").innerHTML, /Прошлая неделя/);
   await app.click({action:"close-detail"});
-  await app.click({action:"calendar",date});
+  await app.click({action:"open-day",date});
   assert.equal(new URLSearchParams(app.location.search).get("date"),date);
 });
 
 test("today's preview skips ended lessons, retains unknown times and explains its limit", async () => {
   const date = "2026-09-14";
+  // В виде «Неделя» план дня лежит в раскрываемом «Моём дне» и пропускает
+  // уже завершившиеся пары, сохраняя пары без времени и лимит превью.
   const app = await appHarness({dateNow: () => date, clockMinute: () => 650,
     extra: {"/schedule/upcoming": {days: [{date, items: [
       lesson(510,605,{id:1,date,discipline:"Уже закончилась"}),
@@ -2002,25 +2247,158 @@ test("today's preview skips ended lessons, retains unknown times and explains it
       lesson(980,1075,{id:5,date}), lesson(0,0,{id:6,date,discipline:"Без времени"}),
     ]}], grid: demoGrid}},
   });
-  const card = app.element("#app").innerHTML.match(/<section class="my-day"[\s\S]*?<\/section>/)[0];
+  const card = app.element("#app").innerHTML.match(/<section class="my-day[\s\S]*?<\/section>/)[0];
   assert.doesNotMatch(card, /Уже закончилась/);
   assert.doesNotMatch(card, /<strong>Без времени<\/strong>/);
   assert.match(card, /Сейчас идёт/);
-  assert.match(card, /my-day-status">Сейчас/);
+  assert.match(card, /my-day-status">.*Сейчас · ещё 1 ч 10 мин/);
   assert.equal((card.match(/data-action="upcoming-lesson"/g)||[]).length, 3);
   assert.match(card, /Первые 3 из 5/);
-  assert.match(card, /Ещё 2 занятия · открыть день/);
   assert.match(card, /У части занятий нет времени/);
 });
 
-test("calendar tracks the selected day across a month boundary and distinguishes today", async () => {
+test("on a wide screen the daily summary folds in week view and never jumps above day view", async () => {
+  const date = "2026-09-14";
+  const extra = {"/schedule/upcoming": {days: [{date, items: [
+    lesson(510,605,{id:1,date,discipline:"Первая"}),
+    lesson(625,720,{id:2,date,discipline:"Вторая"}),
+  ]}], grid: demoGrid}};
+  const card = (app) => app.element("#app").innerHTML.match(/<section class="my-day[\s\S]*?<\/section>/)[0];
+  // Неделя целиком: компактная живая строка с отсчётом под тулбаром.
+  const week = await appHarness({dateNow: () => date, clockMinute: () => 500, extra});
+  const html = week.element("#app").innerHTML;
+  assert.ok(html.indexOf('class="toolbar"') < html.indexOf('class="my-day compact"'));
+  assert.match(card(week), /class="my-day compact"/);
+  assert.match(card(week), /<strong>Сегодня к 08:30<\/strong>/);
+  assert.match(card(week), /my-day-peek[^"]*"><b class="my-day-soon">08:30 · через 10 мин<\/b><span>Первая<\/span>/);
+  assert.match(card(week), /id="my-day-body" hidden/);
+  await week.click({action: "my-day-toggle"});
+  assert.doesNotMatch(card(week), /id="my-day-body" hidden/);
+  // Переход к будущей неделе заменяет «Мой день» такой же компактной строкой,
+  // не раздувая верх экрана тремя карточками.
+  await week.click({action: "next"});
+  assert.match(week.element("#app").innerHTML, /class="week-summary"/);
+  assert.doesNotMatch(week.element("#app").innerHTML, /class="summary-row"/);
+  // Открыт другой день в виде «День»: карточка «Мой день» не впрыгивает
+  // над вкладками дней и не сдвигает расписание выбранного дня.
+  const other = await appHarness({dateNow: () => date, clockMinute: () => 500, extra, query: "?group=39&date=2026-09-15"});
+  assert.doesNotMatch(other.element("#app").innerHTML, /<section class="my-day/);
+  assert.match(other.element("#app").innerHTML, /<div class="day-summary"><h2>Завтра, 15 сентября<\/h2>/);
+});
+
+test("on a phone day view carries live countdown on today and stays steady across days", async () => {
+  const date = "2026-09-14";
+  const extra = {"/schedule/upcoming": {days: [{date, items: [
+    lesson(510,605,{id:1,date,discipline:"Уже закончилась"}),
+    lesson(625,720,{id:2,date,discipline:"Сейчас идёт",classroom:"к. 3/303"}),
+    lesson(740,835,{id:3,date,discipline:"Потом"}),
+  ]}], grid: demoGrid}};
+  const transform = (r) => ({
+    ...r,
+    week: {
+      ...r.week,
+      days: r.week.days.map(d => d.date === date ? { ...d, items: extra["/schedule/upcoming"].days[0].items } : d),
+    },
+  });
+  // Сегодняшний день открыт списком: заголовок дня и живая строка отсчёта.
+  const home = await appHarness({phone: true, dateNow: () => date, clockMinute: () => 650, extra, transform});
+  assert.equal(new URLSearchParams(home.location.search).get("date"), date);
+  const homeHtml = home.element("#app").innerHTML;
+  assert.doesNotMatch(homeHtml, /<section class="my-day/);
+  assert.match(homeHtml, /<div class="day-summary"><h2>Сегодня, 14 сентября<\/h2><p>\d+ заняти/);
+  assert.match(homeHtml, /class="day-live [^"]*is-now"[^>]*>.*Сейчас · ещё 1 ч 10 мин.*Сейчас идёт.*к\. 3\/303/);
+  // Прошедшая пара приглушена, текущая отмечена, аудитория выделена.
+  assert.match(homeHtml, /class="lesson [^"]*past[^"]*"[^>]*data-id="1"/);
+  assert.match(homeHtml, /class="lesson [^"]*now[^"]*"[^>]*data-id="2"/);
+  assert.match(homeHtml, /class="lesson-place"[^>]*>.*к\. 3\/303/);
+  // Переход на другой день не вбрасывает «Мой день» над вкладками.
+  await home.click({action: "day", date: "2026-09-15"});
+  assert.doesNotMatch(home.element("#app").innerHTML, /<section class="my-day/);
+  assert.doesNotMatch(home.element("#app").innerHTML, /class="day-live/);
+  // В виде «Неделя» на телефоне «Мой день» свёрнут в компактную живую строку.
+  await home.click({action: "view", view: "week"});
+  const card = () => home.element("#app").innerHTML.match(/<section class="my-day[\s\S]*?<\/section>/)[0];
+  assert.match(card(), /data-action="my-day-toggle" aria-expanded="false"/);
+  assert.match(card(), /<strong>Сегодня с 08:30<\/strong><span>3 занятия · до 13:55/);
+  assert.match(card(), /my-day-status">.*Сейчас · ещё 1 ч 10 мин<\/b><span>Сейчас идёт<\/span><small>к\. 3\/303<\/small>/);
+  assert.match(card(), /id="my-day-body" hidden/);
+  await home.click({action: "my-day-toggle"});
+  assert.match(card(), /aria-expanded="true"/);
+  assert.doesNotMatch(card(), /id="my-day-body" hidden/);
+  assert.equal((card().match(/data-action="upcoming-lesson"/g) || []).length, 2);
+  assert.doesNotMatch(card(), /Уже закончилась/);
+  // Раскрытая карточка переживает ежеминутное обновление.
+  home.timers.find(t => t.ms === 60000).callback();
+  assert.match(card(), /aria-expanded="true"/);
+  // «Открыть день» переключает на сегодняшний день списком.
+  await home.click({action: "open-day", date});
+  assert.equal(new URLSearchParams(home.location.search).get("date"), date);
+  assert.doesNotMatch(home.element("#app").innerHTML, /<section class="my-day/);
+});
+
+test("past lessons dim only on the current week and day tabs expose lesson counts", async () => {
+  const date = "2026-09-16"; // Среда
+  const app = await appHarness({dateNow: () => date, clockMinute: () => 650});
+  const currentHtml = app.element("#app").innerHTML;
+  // На текущей неделе прошедшие пары (понедельник/вторник и утро среды) приглушены.
+  assert.match(currentHtml, /class="lesson [^"]*past/);
+  // На прошедшей неделе архив читается без приглушения.
+  await app.click({action: "prev"});
+  const pastHtml = app.element("#app").innerHTML;
+  assert.match(pastHtml, /class="week-summary"/);
+  assert.doesNotMatch(pastHtml, /class="lesson [^"]*past/);
+  // Вкладки дней несут количество пар для визуального маркера и пустых дней.
+  await app.click({action: "view", view: "day"});
+  const tabs = app.element("#app").innerHTML.match(/<div class="day-tabs"[\s\S]*?<\/div>/)[0];
+  assert.match(tabs, /data-lessons="[1-9]/);
+  assert.match(tabs, /data-lessons="0"/);
+});
+
+test("on a phone schedule history is an icon beside the group instead of a separate row", async () => {
+  const app = await appHarness({phone: true});
+  const html = app.element("#app").innerHTML;
+  assert.doesNotMatch(html, /revisions-toggle-row/);
+  assert.match(html, /<div class="group-controls with-history">[\s\S]*?class="icon-button revisions-icon" role="switch" aria-checked="false" data-action="revisions-toggle"/);
+  await app.click({action: "revisions-toggle"});
+  assert.match(app.element("#app").innerHTML, /revisions-icon" role="switch" aria-checked="true"/);
+  await app.click({route: "stats"});
+  assert.doesNotMatch(app.element("#app").innerHTML, /revisions-icon/);
+});
+
+test("view switch and a week across months carry short forms that keep their full names", async () => {
+  const app = await appHarness({query: "?group=39&week=2026-09-28"});
+  const html = app.element("#app").innerHTML;
+  assert.match(html, /aria-label="Неделя"><span class="seg-long">Неделя<\/span><span class="seg-short" aria-hidden="true">Н<\/span>/);
+  assert.match(html, /aria-label="День"><span class="seg-long">День<\/span><span class="seg-short" aria-hidden="true">Д<\/span>/);
+  assert.match(html, /<span class="date-title wide"><span class="range-long">28 сент\. – 4 окт\.<\/span><span class="range-short" aria-hidden="true">28\.09 – 4\.10<\/span>/);
+  await app.click({action: "next"});
+  assert.match(app.element("#app").innerHTML, /<span class="date-title">5 – 11 окт\.<\/span>/);
+});
+
+test("calendar opens from the date range, keeps the view and tracks the selected day across months", async () => {
   const app = await appHarness({dateNow: () => "2026-09-30", query:"?group=39&week=2026-09-28"});
+  assert.match(app.element("#app").innerHTML, /class="date-button" data-action="calendar-open"/);
+  await app.click({action:"calendar-open"});
+  assert.equal(app.element("#detail").open, true);
+  // В виде «Неделя» выбранный день открывает свою неделю, а вид не меняется:
+  // выбор даты не должен переписывать настройку вида.
+  await app.click({action:"calendar",date:"2026-10-07"});
+  assert.equal(app.element("#detail").open, false);
+  assert.match(app.element("#app").innerHTML, /class="week-grid/);
+  assert.match(app.location.search, /week=2026-10-05/);
+  await app.click({action:"view",view:"day"});
+  await app.click({action:"calendar-open"});
   await app.click({action:"calendar",date:"2026-10-01"});
-  const calendar = app.element("#app").innerHTML.match(/<section class="panel mini-calendar"[\s\S]*?<\/section>/)[0];
+  await app.click({action:"calendar-open"});
+  const calendar = app.element("#detail").innerHTML;
   assert.match(calendar, /Октябрь 2026/);
   assert.match(calendar, /class="selected active"[^>]*data-date="2026-10-01"[^>]*aria-pressed="true"/);
   assert.match(calendar, /class="outside-month selected today"[^>]*data-date="2026-09-30"[^>]*aria-current="date"/);
   assert.match(calendar, /class="outside-month"[^>]*data-date="2026-11-01"/);
+  // Месяцы листаются внутри диалога, не трогая открытую неделю.
+  await app.click({action:"calendar-month",month:"2026-11-01"});
+  assert.match(app.element("#calendar-body").innerHTML, /Ноябрь 2026/);
+  assert.match(app.location.search, /week=2026-09-28/);
 });
 
 
@@ -2069,11 +2447,17 @@ test("Экспорт календаря учитывает пояс вуза и 
   }
 });
 
-test("Сайт подписывает время часовым поясом профиля", async () => {
-  const app = await appHarness({profile: {timezone: "Asia/Kolkata"}, query: "?group=39&compare=232&mode=free", hash: "#compare"});
-  const html = app.element("#app").innerHTML;
-  assert.doesNotMatch(html, /МСК/);
-  assert.match(html, /до 18:00 Asia\/Kolkata/);
+test("Пояс вуза подписан по-человечески и только когда он не совпадает с поясом устройства", async () => {
+  const away = await appHarness({profile: {timezone: "Asia/Kolkata"}, query: "?group=39&compare=232&mode=free", hash: "#compare"});
+  let html = away.element("#app").innerHTML;
+  assert.doesNotMatch(html, /МСК|Asia\/Kolkata/);
+  assert.match(html, /до 18:00 \([^)]*GMT\+5:30\)/);
+  const device = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const home = await appHarness({profile: {timezone: device}, query: "?group=39&compare=232&mode=free", hash: "#compare"});
+  html = home.element("#app").innerHTML;
+  assert.match(html, /до 18:00\./);
+  assert.doesNotMatch(html, new RegExp(device.replace(/[/+]/g, "\\$&")));
+  assert.doesNotMatch(html, /Время указано по поясу вуза/);
 });
 
 test("Назад сохраняет настройки, отсутствующие в адресе, и применяет явные параметры", async () => {
@@ -2109,4 +2493,232 @@ test("Назад сохраняет настройки, отсутствующи
   await app.click({route: "settings"});
   await app.listeners.change({target: {id: "theme-select", value: "dark"}});
   assert.equal(JSON.parse(saved.getItem("demo.mp.preferences.v1")).view, "week");
+});
+
+test("notes find their lesson by id, then by time and subject, and never jump to a parallel subgroup", () => {
+  const { attachNotes } = notesModule;
+  const day = [
+    lesson(510, 605, { id: 7, discipline: "Анатомия" }),
+    lesson(625, 720, { id: 8, discipline: "Химия", subgroup_id: 1 }),
+    lesson(625, 720, { id: 9, discipline: "Химия", subgroup_id: 2 }),
+  ];
+  const note = (lesson_id, minute_from, discipline, text = "x") => ({ date: "2026-09-07", lesson_id, minute_from, discipline, text });
+  const index = attachNotes(day, [
+    note(7, 510, "Анатомия", "по id"),
+    // Вуз пересоздал пару: старого id нет, время и предмет те же.
+    note(70, 510, " анатомия ", "дубль"),
+    note(9, 625, "Химия", "вторая подгруппа"),
+    note(80, 625, "химия", "пересоздана"),
+    note(99, 900, "Физика", "пары больше нет"),
+  ]);
+  assert.equal(index.of(day[0]).text, "по id");
+  // Точное совпадение занято, параллельная пара первой подгруппы свободна —
+  // туда и уезжает пересозданная заметка, а вторая подгруппа свою не теряет.
+  assert.equal(index.of(day[2]).text, "вторая подгруппа");
+  assert.equal(index.of(day[1]).text, "пересоздана");
+  assert.deepEqual(index.orphans.map((n) => n.text), ["дубль", "пары больше нет"]);
+});
+
+test("demo notes save, move to a recreated lesson and delete without a server", async () => {
+  const { createNotes, DEMO_NOTES_KEY } = notesModule;
+  const storage = memory();
+  const notes = createNotes({ demo: true, storage, fetcher: () => { throw new Error("сеть в демо"); } });
+  await notes.load("2026-09-07", "2026-09-13");
+  assert.equal(notes.status, "ready");
+  const pair = lesson(510, 605, { id: 7 });
+  const saved = await notes.save(pair, "  Халат\r\nи атлас  ");
+  assert.equal(saved.text, "Халат\nи атлас");
+  const moved = { ...pair, id: 70 };
+  await notes.save(moved, "Халат", saved);
+  assert.deepEqual(notes.between("2026-09-07", "2026-09-07").map((n) => n.lesson_id), [70]);
+  assert.deepEqual(JSON.parse(storage.getItem(DEMO_NOTES_KEY)).map((n) => n.lesson_id), [70]);
+  await notes.remove(notes.between("2026-09-07", "2026-09-07")[0]);
+  assert.equal(notes.between("2026-09-07", "2026-09-13").length, 0);
+  storage.setItem(DEMO_NOTES_KEY, "{сломано");
+  await notes.load("2026-09-07", "2026-09-13", { force: true });
+  assert.equal(notes.between("2026-09-07", "2026-09-13").length, 0);
+});
+
+test("server notes post JSON, ask for login on 401 and surface server messages", async () => {
+  const { createNotes } = notesModule;
+  const calls = [];
+  let reply = { status: 200, body: { notes: [{ date: "2026-09-08", lesson_id: 3, minute_from: 600, discipline: "Химия", text: "Тест" }] } };
+  const notes = createNotes({
+    fetcher: async (url, init) => {
+      calls.push({ url, init, body: JSON.parse(init.body) });
+      return { ok: reply.status === 200, status: reply.status, json: async () => reply.body };
+    },
+  });
+  await notes.load("2026-09-07", "2026-09-13");
+  assert.equal(calls[0].url, "/notes/list");
+  assert.equal(calls[0].init.method, "POST");
+  assert.deepEqual(calls[0].body, { from: "2026-09-07", to: "2026-09-13" });
+  assert.equal(notes.between("2026-09-07", "2026-09-13")[0].text, "Тест");
+  // Загруженную неделю второй раз не спрашиваем, фоновое обновление — спрашивает.
+  await notes.load("2026-09-08", "2026-09-08");
+  assert.equal(calls.length, 1);
+  reply = { status: 400, body: { error: "Заметка длиннее 2000 символов. Сократите её." } };
+  await assert.rejects(notes.save(lesson(600, 695, { id: 3, date: "2026-09-08" }), "x"), /длиннее 2000/);
+  assert.equal(notes.between("2026-09-08", "2026-09-08")[0].text, "Тест", "неудачная запись не меняет показанное");
+  reply = { status: 401, body: { error: "Войдите через бота" } };
+  await assert.rejects(notes.load("2026-09-14", "2026-09-20", { force: true }));
+  assert.equal(notes.status, "login");
+  const before = calls.length;
+  await notes.load("2026-09-21", "2026-09-27");
+  assert.equal(calls.length, before, "без входа сервер не дёргаем на каждой неделе");
+});
+
+test("on the open site notes move to the browser when the server keeps none for this person", async () => {
+  const { createNotes, LOCAL_NOTES_KEY } = notesModule;
+  for (const reply of [
+    { status: 401, body: { error: "Войдите через бота" } },
+    { status: 403, body: { error: "Заметки этого аккаунта хранятся в браузере.", code: "notes_local" } },
+  ]) {
+    const saved = new Map();
+    const storage = { getItem: (k) => saved.get(k) ?? null, setItem: (k, v) => saved.set(k, v) };
+    let calls = 0;
+    const notes = createNotes({
+      local: true,
+      storage,
+      fetcher: async () => { calls++; return { ok: false, status: reply.status, json: async () => reply.body }; },
+    });
+    await notes.load("2026-09-07", "2026-09-13");
+    assert.equal(notes.status, "local");
+    assert.equal(calls, 1);
+    await notes.save(lesson(600, 695, { id: 3, date: "2026-09-08" }), "Халат");
+    assert.equal(calls, 1, "после отказа сервер больше не спрашиваем");
+    assert.equal(JSON.parse(saved.get(LOCAL_NOTES_KEY))[0].text, "Халат");
+    const again = createNotes({ local: true, storage, fetcher: async () => ({ ok: false, status: reply.status, json: async () => reply.body }) });
+    await again.load("2026-09-07", "2026-09-13");
+    assert.equal(again.between("2026-09-07", "2026-09-13")[0].text, "Халат", "заметка пережила перезагрузку");
+    await again.remove(again.between("2026-09-08", "2026-09-08")[0]);
+    assert.deepEqual(JSON.parse(saved.get(LOCAL_NOTES_KEY)), []);
+  }
+});
+
+test("server refusals of limits and the guest window keep their text and code", async () => {
+  const data = createData({
+    fetcher: async () => ({
+      ok: false, status: 403,
+      json: async () => ({ error: "Без входа расписание открыто на 4 недели назад", code: "login_required" }),
+    }),
+  });
+  await assert.rejects(data.request("/schedule/week", { group: 1, monday: "2025-01-06" }), (e) =>
+    e.code === "login_required" && /4 недели назад/.test(e.message));
+});
+
+test("a note written in the lesson dialog appears on the card and in the day view", async () => {
+  const app = await appHarness();
+  const first = model.items(app.tools.get("read_schedule_week").execute({}).week)[0];
+  await app.click({ action: "lesson", id: String(first.id), date: first.date });
+  assert.match(app.element("#detail").innerHTML, /id="note-text"/);
+  assert.match(app.element("#detail").innerHTML, /видна только вам/);
+  assert.doesNotMatch(app.element("#detail").innerHTML, /data-action="note-delete"/);
+  app.element("#note-text").value = "Принести <халат>";
+  await app.click({ action: "note-save" });
+  assert.equal(app.element("#detail").open, false);
+  let html = app.element("#app").innerHTML;
+  assert.match(html, /class="lesson-note"/);
+  assert.ok(html.includes("Принести &lt;халат&gt;"), "текст заметки экранирован");
+  assert.ok(!html.includes("<халат>"));
+  // Заметка переживает перезагрузку страницы.
+  const again = await appHarness({ saved: app.storage });
+  assert.ok(again.element("#app").innerHTML.includes("Принести &lt;халат&gt;"));
+  await again.click({ action: "lesson", id: String(first.id), date: first.date });
+  assert.match(again.element("#detail").innerHTML, /data-action="note-delete"/);
+  assert.ok(again.element("#detail").innerHTML.includes(">Принести &lt;халат&gt;</textarea>"));
+  await again.click({ action: "note-delete" });
+  html = again.element("#app").innerHTML;
+  assert.doesNotMatch(html, /class="lesson-note"/);
+});
+
+test("a note whose lesson disappeared stays reachable from its day", async () => {
+  const saved = memory();
+  const app = await appHarness({ saved });
+  const first = model.items(app.tools.get("read_schedule_week").execute({}).week)[0];
+  saved.setItem("demo." + notesModule.DEMO_NOTES_KEY, JSON.stringify([
+    { date: first.date, lesson_id: 999999, minute_from: 1, discipline: "Снятая пара", text: "Не потерять" },
+  ]));
+  const again = await appHarness({ saved });
+  assert.match(again.element("#app").innerHTML, /data-action="note-orphans"/);
+  await again.click({ action: "note-orphans", date: first.date });
+  assert.match(again.element("#detail").innerHTML, /Не потерять/);
+  assert.match(again.element("#detail").innerHTML, /Снятая пара/);
+  await again.click({ action: "note-drop", date: first.date, id: "999999" });
+  assert.equal(again.element("#detail").open, false);
+  assert.doesNotMatch(again.element("#app").innerHTML, /data-action="note-orphans"/);
+});
+
+test("teacher lesson dialog omits the note editor to avoid orphan notes for foreign groups", async () => {
+  const teacher = { id: 77, name: "Иванов И.И.", full_name: "Иванов Иван Иванович" };
+  const date = model.monday(model.today());
+  const app = await appHarness({
+    extra: {
+      "/teachers/search": { teachers: [teacher] },
+      "/teachers/week": {
+        teacher,
+        week: {
+          days: [{
+            date,
+            items: [lesson(510, 605, { id: 7001, date, discipline: "Чужая пара", groups: [{ id: 999, name: "ЧУЖ-101" }] })],
+          }],
+        },
+        profile: { subjects: [] },
+      },
+    },
+  });
+  await app.click({ route: "teachers" });
+  await app.click({ action: "teacher", id: "77" });
+  await app.click({ action: "lesson", id: "7001", date });
+  const html = app.element("#detail").innerHTML;
+  assert.match(html, /Чужая пара/);
+  assert.match(html, /ЧУЖ-101/);
+  assert.doesNotMatch(html, /id="note-editor"|id="note-text"/);
+});
+
+test("revision lesson dialog uses dialog-meta, omits empty rows and handles missing time cleanly", async () => {
+  const date = model.monday(model.today());
+  const stamp = new Date().toISOString();
+  const rev = {
+    id: 501,
+    created_at: stamp,
+    before_at: stamp,
+    before: [{
+      id: 8881,
+      date,
+      minute_from: 0,
+      minute_to: 0,
+      discipline: "Консультация без времени",
+      class_type: "Консультация",
+      classroom: "корп. 2, ауд. 210",
+      staff: [],
+      comments: "",
+    }],
+    after: [],
+  };
+  const app = await appHarness({
+    extra: { "/changes/history": (p) => (p.id ? rev : { revisions: [rev] }) },
+  });
+  await app.click({ action: "revisions-toggle" });
+  await app.click({ action: "revision-lesson", id: "8881", kind: "removed" });
+  const html = app.element("#detail").innerHTML;
+  assert.match(html, /class="revision-card-mark revision-detail-mark revision-removed"/);
+  assert.match(html, /class="dialog-meta"/);
+  assert.match(html, /class="lesson-actions"/);
+  assert.match(html, /Время не указано/);
+  assert.doesNotMatch(html, /00:00 – 00:00/);
+  assert.doesNotMatch(html, /<p>\s*<\/p>/);
+});
+
+test("login page loads theme.js and auth.css supports dark and night themes", async () => {
+  const [html, css] = await Promise.all([
+    readFile(new URL("../internal/web/assets/login.html", import.meta.url), "utf8"),
+    readFile(new URL("../internal/web/assets/auth.css", import.meta.url), "utf8"),
+  ]);
+  assert.match(html, /<script src="\/theme\.js"><\/script>/);
+  assert.match(html, /name="color-scheme" content="light dark"/);
+  assert.match(css, /:root\[data-theme="dark"\]/);
+  assert.match(css, /:root\[data-theme="night"\]/);
+  assert.match(css, /prefers-color-scheme:\s*dark/);
+  assert.match(css, /url\("\/stars\.svg"\)/);
 });

@@ -14,11 +14,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math/rand/v2"
+	"net"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	vkapi "github.com/SevereCloud/vksdk/v3/api"
@@ -102,17 +106,59 @@ func (a *Adapter) Run(ctx context.Context) {
 	}
 
 	for ctx.Err() == nil {
+		started := time.Now()
 		err := a.poll(ctx)
 		if ctx.Err() != nil {
 			return
 		}
-		a.log.Error("вконтакте: длинный опрос прерван", "ошибка", err, "повтор_через", pollRetry)
+		cleanErr := redactPollError(err)
+		// Суточный обрыв long poll от ВКонтакте после стабильной работы —
+		// штатное переподключение, не поломка; как ERROR логируем реальный
+		// сбой или быстрый повторный отвал.
+		if time.Since(started) > time.Minute && isTransientPollErr(err) {
+			a.log.Warn("вконтакте: длинный опрос переподключается", "ошибка", cleanErr, "повтор_через", pollRetry)
+		} else {
+			a.log.Error("вконтакте: длинный опрос прерван", "ошибка", cleanErr, "повтор_через", pollRetry)
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(pollRetry):
 		}
 	}
+}
+
+func redactPollError(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	var ue *url.Error
+	if !errors.As(err, &ue) || ue.URL == "" {
+		return msg
+	}
+	u, parseErr := url.Parse(ue.URL)
+	if parseErr != nil {
+		return msg
+	}
+	q := u.Query()
+	if !q.Has("key") {
+		return msg
+	}
+	q.Set("key", "REDACTED")
+	u.RawQuery = q.Encode()
+	return strings.ReplaceAll(msg, ue.URL, u.String())
+}
+
+func isTransientPollErr(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) {
+		return true
+	}
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
 }
 
 func (a *Adapter) poll(ctx context.Context) error {
@@ -435,7 +481,22 @@ func (a *Adapter) post(ctx context.Context, peer int, text string, kb *object.Me
 		params["keyboard"] = kb.ToJSON()
 	}
 	_, err := a.vk.MessagesSend(params)
+	if err != nil && isVKServerBlip(err) {
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(400 * time.Millisecond):
+		}
+		_, err = a.vk.MessagesSend(params)
+	}
 	return err
+}
+
+func isVKServerBlip(err error) bool {
+	if err == nil {
+		return false
+	}
+	return errors.Is(err, vkapi.ErrServer) || strings.Contains(err.Error(), "invalid content-type")
 }
 
 // leftChat распознаёт отказ писать в беседу, из которой сообщество исключили.
@@ -478,7 +539,7 @@ func (a *Adapter) Retryable(err error) (time.Duration, bool) {
 	switch {
 	case errors.Is(err, vkapi.ErrTooMany):
 		return time.Second, true
-	case errors.Is(err, vkapi.ErrServer):
+	case isVKServerBlip(err):
 		return 3 * time.Second, true
 	}
 	return 0, false

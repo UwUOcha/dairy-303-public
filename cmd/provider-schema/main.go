@@ -58,23 +58,26 @@ func main() {
 	for _, endpoint := range []struct {
 		path, operation string
 		value           any
-	}{{"/v1/info", "getInfo", provider.Info{}}, {"/v1/catalog", "getCatalog", provider.Catalog{}}, {"/v1/schedule", "getSchedule", provider.Snapshot{}}, {"/v1/teachers", "getTeachers", provider.Directory{}}} {
+	}{{"/v1/info", "getInfo", provider.Info{}}, {"/v1/catalog", "getCatalog", provider.Catalog{}}, {"/v1/schedule", "getSchedule", provider.Snapshot{}}, {"/v1/teacher-schedule", "getTeacherSchedule", provider.TeacherSnapshot{}}, {"/v1/teachers", "getTeachers", provider.Directory{}}} {
 		responses := object{"200": response(endpoint.value)}
 		for _, code := range []string{"400", "401", "404", "405", "429", "501", "502", "503"} {
 			responses[code] = response(provider.Error{})
 		}
 		operation := object{"operationId": endpoint.operation, "responses": responses}
-		if endpoint.path == "/v1/schedule" {
+		if scope := map[string]string{"/v1/schedule": "group", "/v1/teacher-schedule": "teacher"}[endpoint.path]; scope != "" {
 			parameters := []any{}
-			for _, name := range []string{"group", "from", "to"} {
+			for _, name := range []string{scope, "from", "to"} {
 				s := object{"type": "string"}
-				if name != "group" {
+				if name != scope {
 					s["format"] = "date"
 				}
 				parameters = append(parameters, object{"name": name, "in": "query", "required": true, "schema": s})
 			}
 			operation["parameters"] = parameters
 			operation["description"] = "Complete inclusive range, at most 31 dates. Core v1 requests calendar months. Never represent failed or unpublished data as a published empty snapshot."
+			if scope == "teacher" {
+				operation["description"] = "Optional, announced by info.teacher_schedule. One teacher account, same lesson identities as group snapshots. " + operation["description"].(string)
+			}
 		}
 		paths[endpoint.path] = object{"get": operation}
 	}
